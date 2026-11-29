@@ -96,12 +96,3 @@ If you have `.pdf` files inside `Color_by_Number/`, you can convert all pages in
    $root="D:\Paint\Color_by_Number"; $dpi=200; $py="import sys, fitz; from pathlib import Path; m=fitz.Matrix(int(sys.argv[2])/72,int(sys.argv[2])/72); [ (lambda d,t: (t.mkdir(parents=True,exist_ok=True), [ d[p].get_pixmap(matrix=m,alpha=False).save(str(t/f'{f.stem}_p{p+1:03d}.png')) for p in range(len(d)) ], d.close() ) )(fitz.open(f), f.parent / f.stem) for f in sorted(Path(sys.argv[1]).rglob('*.pdf')) ]"; python -c $py $root $dpi
    ```
 
----
-
-## 🤝 Contributing
-
-Contributions, UI improvements, and new brush tools are welcome!
-1. Fork the repository.
-2. Create a feature branch (`git checkout -b feature/brush-size-control`).
-3. Commit your changes (`git commit -m "Add adjustable brush size"`).
-4. Push to your branch and open a Pull Request.
