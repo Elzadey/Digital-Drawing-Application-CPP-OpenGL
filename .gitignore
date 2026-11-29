@@ -1,0 +1,10 @@
+.vs/
+x64/
+Debug/
+Release/
+*.user
+*.suo
+imgui.ini
+Color_by_Number_Cache/
+__pycache__/
+*.pyc

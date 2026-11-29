@@ -1,0 +1,179 @@
+#include "MainWindow.h"
+#include <Imgui/imgui.h>
+
+void MainWindow::renderTopBar(int windowWidth,
+                              bool& isArabic,
+                              AppScreen currentScreen,
+                              const std::string& statusMessage,
+                              float statusTimer,
+                              void (*onGoHome)(void* userData),
+                              void (*onSaveWork)(void* userData),
+                              void* userData) const {
+    const float barHeight = 32.0f;
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(static_cast<float>(windowWidth), barHeight));
+
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar |
+                             ImGuiWindowFlags_NoResize |
+                             ImGuiWindowFlags_NoMove |
+                             ImGuiWindowFlags_NoScrollbar |
+                             ImGuiWindowFlags_NoScrollWithMouse |
+                             ImGuiWindowFlags_NoCollapse;
+
+    ImGui::Begin("TopBar", nullptr, flags);
+
+    if (currentScreen != AppScreen::Home) {
+        if (ImGui::SmallButton("Home")) {
+            if (onGoHome) onGoHome(userData);
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Save Work")) {
+            if (onSaveWork) onSaveWork(userData);
+        }
+        ImGui::SameLine();
+    }
+
+    if (statusTimer > 0.0f && !statusMessage.empty()) {
+        ImGui::TextUnformatted(statusMessage.c_str());
+    }
+    else {
+        ImGui::TextDisabled(isArabic ? "Paint Studio - Arabic Labels" : "Paint Studio - Ready");
+    }
+
+    ImGui::End();
+}
+
+void MainWindow::renderCanvasSidebar(int windowWidth,
+                                     bool& isArabic,
+                                     ToolPanelContext& toolCtx,
+                                     ColorPanelContext& colorCtx,
+                                     LayerPanelContext& layerCtx) const {
+    const float topBarHeight = 32.0f;
+    const float panelWidth = 340.0f;
+    float xPos = static_cast<float>(windowWidth) - panelWidth;
+    if (xPos < 0.0f) xPos = 0.0f;
+
+    ImGui::SetNextWindowPos(ImVec2(xPos, topBarHeight));
+    ImGui::SetNextWindowSize(ImVec2(panelWidth, 688.0f));
+
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse;
+    ImGui::Begin("Studio Inspector", nullptr, flags);
+
+    if (ImGui::SmallButton(isArabic ? "Switch to EN" : "Switch to AR")) {
+        isArabic = !isArabic;
+    }
+    toolCtx.isArabic = isArabic;
+    colorCtx.isArabic = isArabic;
+    layerCtx.isArabic = isArabic;
+
+    ImGui::Separator();
+
+    if (ImGui::CollapsingHeader("Tools & Shapes", ImGuiTreeNodeFlags_DefaultOpen)) {
+        toolPanel_.render(toolCtx);
+    }
+
+    if (ImGui::CollapsingHeader("Color & Fill", ImGuiTreeNodeFlags_DefaultOpen)) {
+        colorPanel_.render(colorCtx);
+    }
+
+    if (ImGui::CollapsingHeader("Layers & History", ImGuiTreeNodeFlags_DefaultOpen)) {
+        layerPanel_.render(layerCtx);
+    }
+
+    ImGui::End();
+}
+
+void MainWindow::renderColorByNumberPanel(int windowWidth,
+                                          ColorByNumberUiContext& cbnCtx) const {
+    const float topBarHeight = 32.0f;
+    const float panelWidth = 350.0f;
+    float xPos = static_cast<float>(windowWidth) - panelWidth;
+    if (xPos < 0.0f) xPos = 0.0f;
+
+    ImGui::SetNextWindowPos(ImVec2(xPos, topBarHeight));
+    ImGui::SetNextWindowSize(ImVec2(panelWidth, 688.0f));
+
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoCollapse;
+    ImGui::Begin("Color by Number UI", nullptr, flags);
+
+    ImGui::TextColored(ImVec4(0.98f, 0.75f, 0.25f, 1.0f), "Color by Number");
+    ImGui::Separator();
+
+    const char* templates[] = {
+        "Cozy Porch & Garden",
+        "Space Rocket Adventure",
+        "Garden Butterfly"
+    };
+    int curTpl = cbnCtx.cbnEngine.getTemplateIndex();
+    if (curTpl < 0 || curTpl > 2) curTpl = 0;
+
+    ImGui::SetNextItemWidth(panelWidth - 110.0f);
+    if (ImGui::Combo("##CbnTemplateCombo", &curTpl, templates, 3)) {
+        if (cbnCtx.onSelectTemplate) cbnCtx.onSelectTemplate(curTpl, cbnCtx.userData);
+    }
+    ImGui::SameLine();
+    ImGui::TextUnformatted("Scene");
+
+    float pct = cbnCtx.cbnEngine.getCompletionPercent();
+    int filled = cbnCtx.cbnEngine.getFilledCount();
+    int total = cbnCtx.cbnEngine.getTotalCount();
+    ImGui::Text("Progress: %d / %d (%.0f%%)", filled, total, pct);
+    ImGui::ProgressBar(pct / 100.0f, ImVec2(-1.0f, 0.0f));
+
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Pick a color number, then click matching regions:");
+    ImGui::Spacing();
+
+    const CbnTemplate& tpl = cbnCtx.cbnEngine.getTemplate();
+    int selectedIdx = cbnCtx.cbnEngine.getSelectedColorIndex();
+
+    for (size_t i = 0; i < tpl.palette.size(); ++i) {
+        int num = static_cast<int>(i) + 1;
+        const Color4& col = tpl.palette[i];
+        std::string cname = (i < tpl.colorNames.size()) ? tpl.colorNames[i] : ("Color " + std::to_string(num));
+
+        int regTotal = 0;
+        int regFilled = 0;
+        for (size_t r = 0; r < tpl.regions.size(); ++r) {
+            if (tpl.regions[r].colorIndex == num) {
+                ++regTotal;
+                if (tpl.regions[r].filled) ++regFilled;
+            }
+        }
+
+        ImGui::PushID(num);
+        ImVec4 swatchCol(col.R, col.G, col.B, 1.0f);
+        ImGui::ColorButton("##swatch", swatchCol, ImGuiColorEditFlags_NoTooltip, ImVec2(24.0f, 24.0f));
+        ImGui::SameLine();
+
+        bool isSelected = (selectedIdx == num);
+        if (isSelected) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.52f, 0.88f, 1.0f));
+        }
+
+        std::string btnLabel = std::to_string(num) + " - " + cname + " (" +
+                               std::to_string(regFilled) + "/" + std::to_string(regTotal) + ")";
+        if (ImGui::Button(btnLabel.c_str(), ImVec2(-1.0f, 24.0f))) {
+            cbnCtx.cbnEngine.setSelectedColorIndex(num);
+        }
+
+        if (isSelected) {
+            ImGui::PopStyleColor();
+        }
+        ImGui::PopID();
+    }
+
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+
+    if (ImGui::Button("Reset Artwork", ImVec2(120.0f, 30.0f))) {
+        if (cbnCtx.onResetProgress) cbnCtx.onResetProgress(cbnCtx.userData);
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Save PNG", ImVec2(100.0f, 30.0f))) {
+        if (cbnCtx.onSaveWork) cbnCtx.onSaveWork(cbnCtx.userData);
+    }
+
+    ImGui::End();
+}

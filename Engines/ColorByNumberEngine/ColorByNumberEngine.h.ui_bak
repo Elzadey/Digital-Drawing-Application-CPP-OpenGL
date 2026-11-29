@@ -1,0 +1,86 @@
+﻿#pragma once
+
+#include <vector>
+#include <string>
+#include "../../Color4.h"
+
+struct CbnRegion {
+    int id = 0;
+    int colorIndex = 0; // 1-based index into palette
+    std::vector<float> polyX; // NDC coordinates [-1, 1]
+    std::vector<float> polyY;
+    float labelX = 0.0f;
+    float labelY = 0.0f;
+    bool filled = false;
+};
+
+struct CbnTemplate {
+    std::string name;
+    std::string category;
+    std::string subcategory;
+    std::string sourcePath;
+    int imageWidth = 0;
+    int imageHeight = 0;
+    std::vector<Color4> palette;
+    std::vector<std::string> colorNames;
+    std::vector<CbnRegion> regions;
+};
+
+struct CbnAssetEntry {
+    std::string title;
+    std::string category;
+    std::string subcategory;
+    std::string filePath;
+};
+
+class ColorByNumberEngine {
+public:
+    ColorByNumberEngine();
+
+    void scanExternalGallery(const std::string& rootFolder = "Color_by_Number");
+    const std::vector<CbnAssetEntry>& getScannedAssets() const { return scannedAssets_; }
+    std::vector<std::string> getCategories() const;
+    std::vector<std::string> getSubcategories(const std::string& category) const;
+    std::vector<int> getAssetIndicesFor(const std::string& category, const std::string& subcategory) const;
+
+    bool loadImageTemplate(const std::string& imagePath,
+                           const std::string& category = "",
+                           const std::string& subcategory = "",
+                           std::string* outWarning = nullptr);
+
+    void loadTemplate(int templateIndex);
+    int getTemplateIndex() const { return templateIndex_; }
+    const CbnTemplate& getTemplate() const { return template_; }
+
+    int getSelectedColorIndex() const { return selectedColorIndex_; }
+    void setSelectedColorIndex(int idx);
+
+    // Returns true if an unfilled region was filled at (ndcX, ndcY)
+    bool tryFillAt(float ndcX, float ndcY, bool requireMatchingColor = false);
+    void resetProgress();
+
+    int getFilledCount() const;
+    int getTotalCount() const;
+    float getCompletionPercent() const;
+    bool isColorCompleted(int colorIndex) const;
+
+    const std::string& getLastDiagnostic() const { return lastDiagnostic_; }
+
+private:
+    void scanDirectoryRecursive(const std::string& currentDir,
+                                const std::string& category,
+                                const std::string& subcategory);
+    void saveCacheMetadata(const std::string& sourcePath) const;
+    bool loadCacheProgress(const std::string& sourcePath);
+
+    void buildCozyPorchTemplate();
+    void buildSpaceRocketTemplate();
+    void buildGardenButterflyTemplate();
+    static bool pointInPolygon(float px, float py, const std::vector<float>& vx, const std::vector<float>& vy);
+
+    int templateIndex_;
+    int selectedColorIndex_;
+    CbnTemplate template_;
+    std::vector<CbnAssetEntry> scannedAssets_;
+    std::string lastDiagnostic_;
+};

@@ -1,0 +1,634 @@
+#include "ColorByNumberEngine.h"
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#ifndef STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_IMPLEMENTATION
+#endif
+#include "../../stb_image/stb_image.h"
+#include <cmath>
+#include <algorithm>
+#include <fstream>
+#include <sstream>
+#include <map>
+#include <queue>
+#include <set>
+
+namespace {
+    void computeCentroid(const std::vector<float>& vx, const std::vector<float>& vy, float& cx, float& cy) {
+        if (vx.empty() || vy.empty()) {
+            cx = 0.0f;
+            cy = 0.0f;
+            return;
+        }
+        float sx = 0.0f, sy = 0.0f;
+        for (size_t i = 0; i < vx.size(); ++i) {
+            sx += vx[i];
+            sy += vy[i];
+        }
+        cx = sx / static_cast<float>(vx.size());
+        cy = sy / static_cast<float>(vy.size());
+    }
+
+    CbnRegion makeRegion(int id, int colorIdx,
+                         const std::vector<float>& xs,
+                         const std::vector<float>& ys,
+                         bool customLabel = false,
+                         float lx = 0.0f,
+                         float ly = 0.0f) {
+        CbnRegion r;
+        r.id = id;
+        r.colorIndex = colorIdx;
+        r.polyX = xs;
+        r.polyY = ys;
+        r.filled = false;
+        if (customLabel) {
+            r.labelX = lx;
+            r.labelY = ly;
+        }
+        else {
+            computeCentroid(xs, ys, r.labelX, r.labelY);
+        }
+        return r;
+    }
+
+    std::string toLowerAscii(const std::string& s) {
+        std::string out = s;
+        for (size_t i = 0; i < out.size(); ++i) {
+            if (out[i] >= 'A' && out[i] <= 'Z') {
+                out[i] = static_cast<char>(out[i] - 'A' + 'a');
+            }
+        }
+        return out;
+    }
+
+    bool hasSupportedImageExtension(const std::string& fileName) {
+        std::string low = toLowerAscii(fileName);
+        auto endsWith = [&](const std::string& ext) {
+            return low.size() >= ext.size() &&
+                   low.compare(low.size() - ext.size(), ext.size(), ext) == 0;
+        };
+        return endsWith(".png") || endsWith(".jpg") || endsWith(".jpeg") || endsWith(".bmp");
+    }
+
+    std::string makeCacheKey(const std::string& path) {
+        unsigned long long h = 14695981039346656037ULL;
+        for (unsigned char c : path) {
+            h ^= static_cast<unsigned long long>(c);
+            h *= 1099511628211ULL;
+        }
+        std::ostringstream oss;
+        oss << std::hex << h;
+        return oss.str();
+    }
+
+    std::string prettifyName(const std::string& fileName) {
+        size_t dot = fileName.find_last_of('.');
+        std::string stem = (dot == std::string::npos) ? fileName : fileName.substr(0, dot);
+        for (char& ch : stem) {
+            if (ch == '_' || ch == '-') ch = ' ';
+        }
+        return stem;
+    }
+
+    std::vector<unsigned char> closeLineGaps(const std::vector<unsigned char>& lineMask, int w, int h) {
+        std::vector<unsigned char> dilated(static_cast<size_t>(w) * h, 0);
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                bool hit = false;
+                for (int dy = -1; dy <= 1 && !hit; ++dy) {
+                    int ny = y + dy;
+                    if (ny < 0 || ny >= h) continue;
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        int nx = x + dx;
+                        if (nx < 0 || nx >= w) continue;
+                        if (lineMask[static_cast<size_t>(ny) * w + nx]) {
+                            hit = true;
+                            break;
+                        }
+                    }
+                }
+                dilated[static_cast<size_t>(y) * w + x] = hit ? 1 : 0;
+            }
+        }
+
+        std::vector<unsigned char> eroded(static_cast<size_t>(w) * h, 0);
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                bool allSet = true;
+                for (int dy = -1; dy <= 1 && allSet; ++dy) {
+                    int ny = y + dy;
+                    if (ny < 0 || ny >= h) { allSet = false; break; }
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        int nx = x + dx;
+                        if (nx < 0 || nx >= w || !dilated[static_cast<size_t>(ny) * w + nx]) {
+                            allSet = false;
+                            break;
+                        }
+                    }
+                }
+                eroded[static_cast<size_t>(y) * w + x] = allSet ? 1 : 0;
+            }
+        }
+        return eroded;
+    }
+}
+
+ColorByNumberEngine::ColorByNumberEngine()
+    : templateIndex_(0),
+      selectedColorIndex_(1) {
+    scanExternalGallery("Color_by_Number");
+    if (!scannedAssets_.empty()) {
+        std::string diag;
+        if (!loadImageTemplate(scannedAssets_[0].filePath,
+                               scannedAssets_[0].category,
+                               scannedAssets_[0].subcategory,
+                               &diag)) {
+            loadTemplate(0);
+        }
+    }
+    else {
+        loadTemplate(0);
+    }
+}
+
+void ColorByNumberEngine::scanExternalGallery(const std::string& rootFolder) {
+    scannedAssets_.clear();
+    CreateDirectoryA("Color_by_Number_Cache", nullptr);
+    scanDirectoryRecursive(rootFolder, "", "");
+}
+
+void ColorByNumberEngine::scanDirectoryRecursive(const std::string& currentDir,
+                                                 const std::string& category,
+                                                 const std::string& subcategory) {
+    std::string pattern = currentDir + "\\*";
+    WIN32_FIND_DATAA findData;
+    HANDLE hFind = FindFirstFileA(pattern.c_str(), &findData);
+    if (hFind == INVALID_HANDLE_VALUE) return;
+
+    do {
+        std::string name = findData.cFileName;
+        if (name == "." || name == "..") continue;
+        std::string fullPath = currentDir + "\\" + name;
+
+        if (findData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            std::string nextCat = category.empty() ? name : category;
+            std::string nextSub = category.empty() ? "" : (subcategory.empty() ? name : (subcategory + "/" + name));
+            scanDirectoryRecursive(fullPath, nextCat, nextSub);
+        }
+        else {
+            if (hasSupportedImageExtension(name)) {
+                CbnAssetEntry entry;
+                entry.title = prettifyName(name);
+                entry.category = category.empty() ? "General" : category;
+                entry.subcategory = subcategory.empty() ? "General" : subcategory;
+                entry.filePath = fullPath;
+                scannedAssets_.push_back(entry);
+            }
+        }
+    } while (FindNextFileA(hFind, &findData));
+
+    FindClose(hFind);
+}
+
+std::vector<std::string> ColorByNumberEngine::getCategories() const {
+    std::set<std::string> uniq;
+    for (size_t i = 0; i < scannedAssets_.size(); ++i) {
+        uniq.insert(scannedAssets_[i].category);
+    }
+    return std::vector<std::string>(uniq.begin(), uniq.end());
+}
+
+std::vector<std::string> ColorByNumberEngine::getSubcategories(const std::string& category) const {
+    std::set<std::string> uniq;
+    for (size_t i = 0; i < scannedAssets_.size(); ++i) {
+        if (category.empty() || scannedAssets_[i].category == category) {
+            uniq.insert(scannedAssets_[i].subcategory);
+        }
+    }
+    return std::vector<std::string>(uniq.begin(), uniq.end());
+}
+
+std::vector<int> ColorByNumberEngine::getAssetIndicesFor(const std::string& category,
+                                                         const std::string& subcategory) const {
+    std::vector<int> indices;
+    for (size_t i = 0; i < scannedAssets_.size(); ++i) {
+        bool catOk = category.empty() || scannedAssets_[i].category == category;
+        bool subOk = subcategory.empty() || subcategory == "All" || scannedAssets_[i].subcategory == subcategory;
+        if (catOk && subOk) {
+            indices.push_back(static_cast<int>(i));
+        }
+    }
+    return indices;
+}
+
+bool ColorByNumberEngine::loadImageTemplate(const std::string& imagePath,
+                                            const std::string& category,
+                                            const std::string& subcategory,
+                                            std::string* outWarning) {
+    int origW = 0, origH = 0, channels = 0;
+    unsigned char* raw = stbi_load(imagePath.c_str(), &origW, &origH, &channels, 4);
+    if (!raw || origW <= 0 || origH <= 0) {
+        lastDiagnostic_ = "Failed to read image: " + imagePath;
+        if (outWarning) *outWarning = lastDiagnostic_;
+        if (raw) stbi_image_free(raw);
+        return false;
+    }
+
+    if (origW < 64 || origH < 64) {
+        lastDiagnostic_ = "Image resolution is too low (" + std::to_string(origW) + "x" +
+                          std::to_string(origH) + ").";
+        if (outWarning) *outWarning = lastDiagnostic_;
+        stbi_image_free(raw);
+        return false;
+    }
+
+    const int targetW = (std::min)(origW, 200);
+    const int targetH = (std::max)(1, (origH * targetW) / origW);
+
+    std::vector<unsigned char> lineMask(static_cast<size_t>(targetW) * targetH, 0);
+    for (int y = 0; y < targetH; ++y) {
+        int sy = (std::min)(origH - 1, (y * origH) / targetH);
+        for (int x = 0; x < targetW; ++x) {
+            int sx = (std::min)(origW - 1, (x * origW) / targetW);
+            size_t sIdx = (static_cast<size_t>(sy) * origW + sx) * 4;
+            float r = raw[sIdx] / 255.0f;
+            float g = raw[sIdx + 1] / 255.0f;
+            float b = raw[sIdx + 2] / 255.0f;
+            float a = raw[sIdx + 3] / 255.0f;
+
+            r = r * a + (1.0f - a);
+            g = g * a + (1.0f - a);
+            b = b * a + (1.0f - a);
+
+            float lum = 0.299f * r + 0.587f * g + 0.114f * b;
+            if (lum < 0.45f) {
+                lineMask[static_cast<size_t>(y) * targetW + x] = 1;
+            }
+        }
+    }
+    stbi_image_free(raw);
+
+    std::vector<unsigned char> closedMask = closeLineGaps(lineMask, targetW, targetH);
+
+    std::vector<int> labels(static_cast<size_t>(targetW) * targetH, -1);
+    struct CompInfo {
+        int id;
+        int minX, maxX, minY, maxY;
+        long long sumX, sumY;
+        int count;
+    };
+    std::vector<CompInfo> comps;
+
+    const int dx4[4] = { 1, -1, 0, 0 };
+    const int dy4[4] = { 0, 0, 1, -1 };
+
+    for (int y = 0; y < targetH; ++y) {
+        for (int x = 0; x < targetW; ++x) {
+            size_t startIdx = static_cast<size_t>(y) * targetW + x;
+            if (closedMask[startIdx] != 0 || labels[startIdx] != -1) continue;
+
+            int compId = static_cast<int>(comps.size());
+            CompInfo info{ compId, x, x, y, y, 0, 0, 0 };
+
+            std::queue<std::pair<int, int>> q;
+            q.push({ x, y });
+            labels[startIdx] = compId;
+
+            while (!q.empty()) {
+                auto cur = q.front();
+                q.pop();
+                int cx = cur.first;
+                int cy = cur.second;
+
+                info.minX = (std::min)(info.minX, cx);
+                info.maxX = (std::max)(info.maxX, cx);
+                info.minY = (std::min)(info.minY, cy);
+                info.maxY = (std::max)(info.maxY, cy);
+                info.sumX += cx;
+                info.sumY += cy;
+                info.count += 1;
+
+                for (int d = 0; d < 4; ++d) {
+                    int nx = cx + dx4[d];
+                    int ny = cy + dy4[d];
+                    if (nx < 0 || nx >= targetW || ny < 0 || ny >= targetH) continue;
+                    size_t nIdx = static_cast<size_t>(ny) * targetW + nx;
+                    if (closedMask[nIdx] == 0 && labels[nIdx] == -1) {
+                        labels[nIdx] = compId;
+                        q.push({ nx, ny });
+                    }
+                }
+            }
+
+            comps.push_back(info);
+        }
+    }
+
+    std::vector<CompInfo> validComps;
+    for (size_t i = 0; i < comps.size(); ++i) {
+        if (comps[i].count >= 35) {
+            validComps.push_back(comps[i]);
+        }
+    }
+
+    std::sort(validComps.begin(), validComps.end(), [](const CompInfo& a, const CompInfo& b) {
+        return a.count > b.count;
+    });
+    if (validComps.size() > 36) {
+        validComps.resize(36);
+    }
+
+    template_.name = prettifyName(imagePath.substr(imagePath.find_last_of("/\\") + 1));
+    template_.category = category;
+    template_.subcategory = subcategory;
+    template_.sourcePath = imagePath;
+    template_.imageWidth = origW;
+    template_.imageHeight = origH;
+    template_.palette = {
+        Color4(0.86f, 0.25f, 0.22f, 1.0f),
+        Color4(0.22f, 0.58f, 0.88f, 1.0f),
+        Color4(0.95f, 0.76f, 0.20f, 1.0f),
+        Color4(0.26f, 0.70f, 0.40f, 1.0f),
+        Color4(0.92f, 0.48f, 0.16f, 1.0f),
+        Color4(0.64f, 0.40f, 0.86f, 1.0f),
+        Color4(0.20f, 0.68f, 0.66f, 1.0f),
+        Color4(0.92f, 0.86f, 0.72f, 1.0f)
+    };
+    template_.colorNames = {
+        "Crimson",
+        "Sky Blue",
+        "Sunny Gold",
+        "Leaf Green",
+        "Warm Orange",
+        "Soft Violet",
+        "Teal",
+        "Cream"
+    };
+    template_.regions.clear();
+
+    float aspect = static_cast<float>(origW) / static_cast<float>(origH);
+    float halfW = 0.76f;
+    float halfH = 0.70f;
+    if (aspect > (halfW / halfH)) {
+        halfH = halfW / aspect;
+    }
+    else {
+        halfW = halfH * aspect;
+    }
+
+    auto toNdcX = [targetW, halfW](int px) {
+        float u = (static_cast<float>(px) + 0.5f) / static_cast<float>(targetW);
+        return -halfW + u * (2.0f * halfW);
+    };
+    auto toNdcY = [targetH, halfH](int py) {
+        float v = 1.0f - ((static_cast<float>(py) + 0.5f) / static_cast<float>(targetH));
+        return -halfH + v * (2.0f * halfH);
+    };
+
+    int regId = 1;
+    for (size_t i = 0; i < validComps.size(); ++i) {
+        const CompInfo& c = validComps[i];
+        int palIdx = static_cast<int>(i % template_.palette.size()) + 1;
+
+        float x0 = toNdcX(c.minX);
+        float x1 = toNdcX(c.maxX);
+        float y0 = toNdcY(c.maxY);
+        float y1 = toNdcY(c.minY);
+        if (x1 <= x0) x1 = x0 + 0.015f;
+        if (y1 <= y0) y1 = y0 + 0.015f;
+
+        float cx = toNdcX(static_cast<int>(c.sumX / c.count));
+        float cy = toNdcY(static_cast<int>(c.sumY / c.count));
+
+        std::vector<float> xs = { x0, x1, x1, x0 };
+        std::vector<float> ys = { y1, y1, y0, y0 };
+        template_.regions.push_back(makeRegion(regId++, palIdx, xs, ys, true, cx, cy));
+    }
+
+    selectedColorIndex_ = 1;
+    loadCacheProgress(imagePath);
+    saveCacheMetadata(imagePath);
+
+    lastDiagnostic_ = "Loaded " + template_.name + " (" + std::to_string(origW) + "x" + std::to_string(origH) + ")";
+    if (outWarning) *outWarning = "";
+    return true;
+}
+
+void ColorByNumberEngine::saveCacheMetadata(const std::string& sourcePath) const {
+    CreateDirectoryA("Color_by_Number_Cache", nullptr);
+    std::string cacheFile = "Color_by_Number_Cache\\" + makeCacheKey(sourcePath) + ".cbn";
+    std::ofstream ofs(cacheFile.c_str(), std::ios::out | std::ios::trunc);
+    if (!ofs.is_open()) return;
+
+    ofs << "name=" << template_.name << "\n";
+    ofs << "category=" << template_.category << "\n";
+    ofs << "subcategory=" << template_.subcategory << "\n";
+    ofs << "source=" << sourcePath << "\n";
+    ofs << "regions=" << template_.regions.size() << "\n";
+    ofs << "filled_mask=";
+    for (size_t i = 0; i < template_.regions.size(); ++i) {
+        ofs << (template_.regions[i].filled ? '1' : '0');
+    }
+    ofs << "\n";
+}
+
+bool ColorByNumberEngine::loadCacheProgress(const std::string& sourcePath) {
+    std::string cacheFile = "Color_by_Number_Cache\\" + makeCacheKey(sourcePath) + ".cbn";
+    std::ifstream ifs(cacheFile.c_str());
+    if (!ifs.is_open()) return false;
+
+    std::string line;
+    while (std::getline(ifs, line)) {
+        const std::string prefix = "filled_mask=";
+        if (line.compare(0, prefix.size(), prefix) == 0) {
+            std::string mask = line.substr(prefix.size());
+            for (size_t i = 0; i < template_.regions.size() && i < mask.size(); ++i) {
+                template_.regions[i].filled = (mask[i] == '1');
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+void ColorByNumberEngine::loadTemplate(int templateIndex) {
+    if (!scannedAssets_.empty()) {
+        int idx = templateIndex;
+        if (idx < 0) idx = 0;
+        idx = idx % static_cast<int>(scannedAssets_.size());
+        templateIndex_ = idx;
+        std::string diag;
+        if (loadImageTemplate(scannedAssets_[idx].filePath,
+                              scannedAssets_[idx].category,
+                              scannedAssets_[idx].subcategory,
+                              &diag)) {
+            return;
+        }
+    }
+
+    if (templateIndex < 0) {
+        templateIndex = 0;
+    }
+    else if (templateIndex > 2) {
+        templateIndex = templateIndex % 3;
+    }
+    templateIndex_ = templateIndex;
+    selectedColorIndex_ = 1;
+
+    if (templateIndex_ == 0) {
+        buildCozyPorchTemplate();
+    }
+    else if (templateIndex_ == 1) {
+        buildSpaceRocketTemplate();
+    }
+    else {
+        buildGardenButterflyTemplate();
+    }
+}
+
+void ColorByNumberEngine::setSelectedColorIndex(int idx) {
+    int maxIdx = static_cast<int>(template_.palette.size());
+    if (maxIdx <= 0) {
+        selectedColorIndex_ = 1;
+        return;
+    }
+    if (idx < 1) idx = 1;
+    if (idx > maxIdx) idx = maxIdx;
+    selectedColorIndex_ = idx;
+}
+
+bool ColorByNumberEngine::pointInPolygon(float px, float py,
+                                         const std::vector<float>& vx,
+                                         const std::vector<float>& vy) {
+    size_t n = (std::min)(vx.size(), vy.size());
+    if (n < 3) return false;
+
+    bool inside = false;
+    size_t j = n - 1;
+    for (size_t i = 0; i < n; ++i) {
+        float xi = vx[i], yi = vy[i];
+        float xj = vx[j], yj = vy[j];
+
+        bool intersect = ((yi > py) != (yj > py)) &&
+                         (px < (xj - xi) * (py - yi) / ((yj - yi) + 1e-9f) + xi);
+        if (intersect) {
+            inside = !inside;
+        }
+        j = i;
+    }
+    return inside;
+}
+
+bool ColorByNumberEngine::tryFillAt(float ndcX, float ndcY, bool requireMatchingColor) {
+    for (size_t i = 0; i < template_.regions.size(); ++i) {
+        CbnRegion& reg = template_.regions[i];
+        if (reg.filled) continue;
+        if (pointInPolygon(ndcX, ndcY, reg.polyX, reg.polyY)) {
+            if (!requireMatchingColor || reg.colorIndex == selectedColorIndex_) {
+                reg.filled = true;
+                if (!template_.sourcePath.empty()) {
+                    saveCacheMetadata(template_.sourcePath);
+                }
+                return true;
+            }
+            return false;
+        }
+    }
+    return false;
+}
+
+void ColorByNumberEngine::resetProgress() {
+    for (size_t i = 0; i < template_.regions.size(); ++i) {
+        template_.regions[i].filled = false;
+    }
+    if (!template_.sourcePath.empty()) {
+        saveCacheMetadata(template_.sourcePath);
+    }
+}
+
+int ColorByNumberEngine::getFilledCount() const {
+    int count = 0;
+    for (size_t i = 0; i < template_.regions.size(); ++i) {
+        if (template_.regions[i].filled) ++count;
+    }
+    return count;
+}
+
+int ColorByNumberEngine::getTotalCount() const {
+    return static_cast<int>(template_.regions.size());
+}
+
+float ColorByNumberEngine::getCompletionPercent() const {
+    int total = getTotalCount();
+    if (total <= 0) return 0.0f;
+    return (static_cast<float>(getFilledCount()) / static_cast<float>(total)) * 100.0f;
+}
+
+void ColorByNumberEngine::buildCozyPorchTemplate() {
+    template_.name = "Cozy Porch & Garden";
+    template_.category = "Garden_and_Nature";
+    template_.subcategory = "Home_Gardens";
+    template_.sourcePath.clear();
+    template_.imageWidth = 800;
+    template_.imageHeight = 600;
+    template_.palette = {
+        Color4(0.84f, 0.24f, 0.20f, 1.0f),
+        Color4(0.22f, 0.62f, 0.56f, 1.0f),
+        Color4(0.92f, 0.50f, 0.14f, 1.0f),
+        Color4(0.96f, 0.84f, 0.58f, 1.0f),
+        Color4(0.32f, 0.68f, 0.34f, 1.0f),
+        Color4(0.92f, 0.72f, 0.20f, 1.0f)
+    };
+    template_.colorNames = { "Red Door", "Porch & Chair", "Pumpkin", "Wall & Rug", "Garden Greens", "Warm Gold" };
+    template_.regions.clear();
+    int id = 1;
+    template_.regions.push_back(makeRegion(id++, 4, { -0.68f, -0.22f, -0.22f, -0.68f }, { 0.62f, 0.62f, -0.25f, -0.25f }, true, -0.60f, 0.52f));
+    template_.regions.push_back(makeRegion(id++, 1, { -0.18f,  0.18f,  0.18f, -0.18f }, { 0.62f, 0.62f, -0.25f, -0.25f }, true, 0.0f, -0.10f));
+    template_.regions.push_back(makeRegion(id++, 4, {  0.22f,  0.68f,  0.68f,  0.22f }, { 0.62f, 0.62f, -0.25f, -0.25f }, true, 0.56f, 0.52f));
+    template_.regions.push_back(makeRegion(id++, 2, { -0.74f,  0.74f,  0.74f, -0.74f }, { -0.25f, -0.25f, -0.68f, -0.68f }, true, -0.62f, -0.35f));
+}
+
+void ColorByNumberEngine::buildSpaceRocketTemplate() {
+    template_.name = "Space Rocket Adventure";
+    template_.category = "Realistic_Drawings";
+    template_.subcategory = "Space";
+    template_.sourcePath.clear();
+    template_.imageWidth = 800;
+    template_.imageHeight = 600;
+    template_.palette = {
+        Color4(0.88f, 0.26f, 0.24f, 1.0f),
+        Color4(0.92f, 0.94f, 0.98f, 1.0f),
+        Color4(0.20f, 0.62f, 0.90f, 1.0f),
+        Color4(0.98f, 0.56f, 0.14f, 1.0f)
+    };
+    template_.colorNames = { "Nose & Fins", "Rocket Body", "Window", "Flame" };
+    template_.regions.clear();
+    int id = 1;
+    template_.regions.push_back(makeRegion(id++, 1, {  0.00f,  0.16f, -0.16f }, {  0.66f,  0.34f,  0.34f }));
+    template_.regions.push_back(makeRegion(id++, 2, { -0.16f,  0.16f,  0.16f, -0.16f }, {  0.34f,  0.34f, -0.28f, -0.28f }, true, 0.0f, 0.22f));
+    template_.regions.push_back(makeRegion(id++, 3, { -0.08f,  0.08f,  0.08f, -0.08f }, {  0.12f,  0.12f, -0.04f, -0.04f }));
+}
+
+void ColorByNumberEngine::buildGardenButterflyTemplate() {
+    template_.name = "Garden Butterfly";
+    template_.category = "Garden_and_Nature";
+    template_.subcategory = "Flowers";
+    template_.sourcePath.clear();
+    template_.imageWidth = 800;
+    template_.imageHeight = 600;
+    template_.palette = {
+        Color4(0.62f, 0.38f, 0.86f, 1.0f),
+        Color4(0.94f, 0.44f, 0.54f, 1.0f),
+        Color4(0.96f, 0.78f, 0.22f, 1.0f),
+        Color4(0.24f, 0.68f, 0.42f, 1.0f)
+    };
+    template_.colorNames = { "Upper Wings", "Lower Wings", "Gold Accents", "Meadow" };
+    template_.regions.clear();
+    int id = 1;
+    template_.regions.push_back(makeRegion(id++, 1, { -0.04f, -0.56f, -0.62f, -0.04f }, {  0.34f,  0.42f,  0.04f,  0.04f }));
+    template_.regions.push_back(makeRegion(id++, 1, {  0.04f,  0.56f,  0.62f,  0.04f }, {  0.34f,  0.42f,  0.04f,  0.04f }));
+    template_.regions.push_back(makeRegion(id++, 2, { -0.04f, -0.46f, -0.34f, -0.04f }, {  0.02f,  0.02f, -0.32f, -0.24f }));
+    template_.regions.push_back(makeRegion(id++, 2, {  0.04f,  0.46f,  0.34f,  0.04f }, {  0.02f,  0.02f, -0.32f, -0.24f }));
+}

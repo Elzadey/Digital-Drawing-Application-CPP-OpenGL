@@ -1,0 +1,443 @@
+﻿#include "RenderingEngine.h"
+#include <iostream>
+#include <algorithm>
+#include <cmath>
+#include "../../stb_image/stb_image.h"
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "../../stb_image/stb_image_write.h"
+
+namespace {
+    const float kPi = 3.14159265f;
+}
+
+RenderingEngine::RenderingEngine()
+    : initialized_(false),
+      strokeVao_(nullptr),
+      strokeVbo_(nullptr),
+      strokeShader_(nullptr),
+      fillShaderProgram_(0),
+      quadVao_(0),
+      quadVbo_(0) {
+}
+
+RenderingEngine::~RenderingEngine() {
+    shutdown();
+}
+
+bool RenderingEngine::initialize(const std::string& strokeVertPath,
+                                 const std::string& strokeFragPath) {
+    if (initialized_) return true;
+
+    strokeVao_ = new VAO();
+    strokeVbo_ = new VBO();
+
+    strokeVao_->Bind();
+    strokeVao_->LinkVBO(*strokeVbo_, 0, 3, GL_FLOAT, 8 * sizeof(float), (void*)0);
+    strokeVao_->LinkVBO(*strokeVbo_, 1, 4, GL_FLOAT, 8 * sizeof(float), (void*)(3 * sizeof(float)));
+    strokeVao_->LinkVBO(*strokeVbo_, 2, 1, GL_FLOAT, 8 * sizeof(float), (void*)(7 * sizeof(float)));
+    strokeVao_->Unbind();
+
+    const char* fillVertSrc = R"(
+        #version 330 core
+        layout (location = 0) in vec2 aPos;
+        layout (location = 1) in vec2 aTex;
+        out vec2 TexCoord;
+        void main() {
+            gl_Position = vec4(aPos, 0.0, 1.0);
+            TexCoord = aTex;
+        }
+    )";
+
+    const char* fillFragSrc = R"(
+        #version 330 core
+        in vec2 TexCoord;
+        out vec4 FragColor;
+        uniform sampler2D fillTex;
+        uniform float layerOpacity;
+        void main() {
+            vec4 texCol = texture(fillTex, TexCoord);
+            FragColor = vec4(texCol.rgb, texCol.a * layerOpacity);
+        }
+    )";
+
+    GLuint fv = glCreateShader(GL_VERTEX_SHADER);
+    glShaderSource(fv, 1, &fillVertSrc, nullptr);
+    glCompileShader(fv);
+
+    GLuint ff = glCreateShader(GL_FRAGMENT_SHADER);
+    glShaderSource(ff, 1, &fillFragSrc, nullptr);
+    glCompileShader(ff);
+
+    fillShaderProgram_ = glCreateProgram();
+    glAttachShader(fillShaderProgram_, fv);
+    glAttachShader(fillShaderProgram_, ff);
+    glLinkProgram(fillShaderProgram_);
+    glDeleteShader(fv);
+    glDeleteShader(ff);
+
+    float quadVerts[] = {
+        -1.0f, -1.0f, 0.0f, 0.0f,
+         1.0f, -1.0f, 1.0f, 0.0f,
+         1.0f,  1.0f, 1.0f, 1.0f,
+
+        -1.0f, -1.0f, 0.0f, 0.0f,
+         1.0f,  1.0f, 1.0f, 1.0f,
+        -1.0f,  1.0f, 0.0f, 1.0f
+    };
+
+    glGenVertexArrays(1, &quadVao_);
+    glGenBuffers(1, &quadVbo_);
+    glBindVertexArray(quadVao_);
+    glBindBuffer(GL_ARRAY_BUFFER, quadVbo_);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(quadVerts), quadVerts, GL_STATIC_DRAW);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)0);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)(2 * sizeof(float)));
+    glEnableVertexAttribArray(1);
+    glBindVertexArray(0);
+
+    strokeShader_ = new Shader(strokeVertPath.c_str(), strokeFragPath.c_str());
+    initialized_ = true;
+    return true;
+}
+
+void RenderingEngine::shutdown() {
+    if (!initialized_) return;
+
+    if (cbnImageTex_ != 0) {
+        glDeleteTextures(1, &cbnImageTex_);
+        cbnImageTex_ = 0;
+        cbnLoadedPath_.clear();
+    }
+
+    for (size_t i = 0; i < layerTextures_.size(); ++i) {
+        if (layerTextures_[i].textureId != 0) {
+            glDeleteTextures(1, &layerTextures_[i].textureId);
+            layerTextures_[i].textureId = 0;
+        }
+    }
+    layerTextures_.clear();
+
+    if (quadVbo_ != 0) {
+        glDeleteBuffers(1, &quadVbo_);
+        quadVbo_ = 0;
+    }
+    if (quadVao_ != 0) {
+        glDeleteVertexArrays(1, &quadVao_);
+        quadVao_ = 0;
+    }
+    if (fillShaderProgram_ != 0) {
+        glDeleteProgram(fillShaderProgram_);
+        fillShaderProgram_ = 0;
+    }
+
+    if (strokeShader_) {
+        strokeShader_->Delete();
+        delete strokeShader_;
+        strokeShader_ = nullptr;
+    }
+
+    if (strokeVao_) {
+        strokeVao_->Delete();
+        delete strokeVao_;
+        strokeVao_ = nullptr;
+    }
+    if (strokeVbo_) {
+        strokeVbo_->Delete();
+        delete strokeVbo_;
+        strokeVbo_ = nullptr;
+    }
+    initialized_ = false;
+}
+
+void RenderingEngine::ensureLayerTextures(int layerCount) {
+    if (layerCount < 0) layerCount = 0;
+
+    while (static_cast<int>(layerTextures_.size()) > layerCount) {
+        GLuint texId = layerTextures_.back().textureId;
+        if (texId != 0) {
+            glDeleteTextures(1, &texId);
+        }
+        layerTextures_.pop_back();
+    }
+
+    while (static_cast<int>(layerTextures_.size()) < layerCount) {
+        LayerGpuTexture gpuTex;
+        glGenTextures(1, &gpuTex.textureId);
+        glBindTexture(GL_TEXTURE_2D, gpuTex.textureId);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        layerTextures_.push_back(gpuTex);
+    }
+}
+
+void RenderingEngine::uploadLayerFillIfDirty(PaintLayer& layer, LayerGpuTexture& gpuTex) {
+    if (!layer.fillDirty || layer.fillWidth <= 0 || layer.fillHeight <= 0 || layer.fillBuffer.empty()) {
+        return;
+    }
+
+    glBindTexture(GL_TEXTURE_2D, gpuTex.textureId);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, layer.fillWidth, layer.fillHeight, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, layer.fillBuffer.data());
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    gpuTex.width = layer.fillWidth;
+    gpuTex.height = layer.fillHeight;
+    layer.fillDirty = false;
+}
+
+void RenderingEngine::drawSingleStroke(const std::vector<Vector3>& pts, float opacityScale) {
+    if (pts.empty()) return;
+
+    std::vector<Vector3> scaledPts = pts;
+    for (size_t i = 0; i < scaledPts.size(); ++i) {
+        scaledPts[i].A *= opacityScale;
+        if (scaledPts[i].A < 0.0f) scaledPts[i].A = 0.0f;
+        if (scaledPts[i].A > 1.0f) scaledPts[i].A = 1.0f;
+    }
+
+    glBufferData(GL_ARRAY_BUFFER, sizeof(Vector3) * scaledPts.size(), scaledPts.data(), GL_DYNAMIC_DRAW);
+    if (scaledPts.size() == 1) {
+        glDrawArrays(GL_POINTS, 0, static_cast<GLsizei>(scaledPts.size()));
+    }
+    else {
+        glLineWidth(scaledPts.front().PointSize);
+        glDrawArrays(GL_LINE_STRIP, 0, static_cast<GLsizei>(scaledPts.size()));
+    }
+}
+
+void RenderingEngine::drawStrokeList(const std::vector<std::vector<Vector3>>& strokes, float layerOpacity) {
+    for (size_t s = 0; s < strokes.size(); ++s) {
+        if (strokes[s].empty()) continue;
+        drawSingleStroke(strokes[s], layerOpacity);
+    }
+}
+
+void RenderingEngine::renderScene(LayerEngine& layerEngine,
+                                const Color4& backgroundColor,
+                                const std::vector<Vector3>* previewStroke,
+                                float previewOpacity) {
+    if (!initialized_ || !strokeVao_ || !strokeVbo_) return;
+
+    glClearColor(backgroundColor.R, backgroundColor.G, backgroundColor.B, backgroundColor.A);
+    glClear(GL_COLOR_BUFFER_BIT);
+
+    int layerCount = layerEngine.getLayerCount();
+    ensureLayerTextures(layerCount);
+
+    for (int i = 0; i < layerCount; ++i) {
+        PaintLayer* layer = layerEngine.getLayer(i);
+        if (!layer) continue;
+
+        uploadLayerFillIfDirty(*layer, layerTextures_[i]);
+
+        if (!layer->visible) continue;
+
+        if (!layer->fillBuffer.empty() && layer->fillWidth > 0 && layer->fillHeight > 0) {
+            glUseProgram(fillShaderProgram_);
+            glBindVertexArray(quadVao_);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, layerTextures_[i].textureId);
+            glUniform1i(glGetUniformLocation(fillShaderProgram_, "fillTex"), 0);
+            glUniform1f(glGetUniformLocation(fillShaderProgram_, "layerOpacity"), layer->opacity);
+            glDrawArrays(GL_TRIANGLES, 0, 6);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            glBindVertexArray(0);
+            glUseProgram(0);
+        }
+
+        strokeVao_->Bind();
+        strokeVbo_->Bind();
+        if (strokeShader_) {
+            strokeShader_->Activate();
+        }
+        drawStrokeList(layer->strokes, layer->opacity);
+        strokeVbo_->Unbind();
+        strokeVao_->Unbind();
+    }
+
+    if (previewStroke && !previewStroke->empty()) {
+        strokeVao_->Bind();
+        strokeVbo_->Bind();
+        if (strokeShader_) {
+            strokeShader_->Activate();
+        }
+        drawSingleStroke(*previewStroke, previewOpacity);
+        strokeVbo_->Unbind();
+        strokeVao_->Unbind();
+    }
+}
+
+void RenderingEngine::ensureCbnImageTexture(const std::string& imagePath) {
+    if (imagePath == cbnLoadedPath_ && cbnImageTex_ != 0) return;
+
+    if (cbnImageTex_ != 0) {
+        glDeleteTextures(1, &cbnImageTex_);
+        cbnImageTex_ = 0;
+    }
+
+    int w = 0, h = 0, ch = 0;
+    unsigned char* data = stbi_load(imagePath.c_str(), &w, &h, &ch, 4);
+    if (!data || w <= 0 || h <= 0) {
+        if (data) stbi_image_free(data);
+        cbnLoadedPath_.clear();
+        return;
+    }
+
+    std::vector<unsigned char> flipped(static_cast<size_t>(w) * h * 4);
+    for (int y = 0; y < h; ++y) {
+        std::copy_n(data + static_cast<size_t>(y) * w * 4,
+                    static_cast<size_t>(w) * 4,
+                    flipped.data() + static_cast<size_t>(h - 1 - y) * w * 4);
+    }
+    stbi_image_free(data);
+
+    glGenTextures(1, &cbnImageTex_);
+    glBindTexture(GL_TEXTURE_2D, cbnImageTex_);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, flipped.data());
+    glBindTexture(GL_TEXTURE_2D, 0);
+
+    cbnLoadedPath_ = imagePath;
+    cbnTexW_ = w;
+    cbnTexH_ = h;
+}
+
+void RenderingEngine::renderColorByNumberScene(const ColorByNumberEngine& cbnEngine,
+                                               const Color4& backgroundColor) {
+    if (!initialized_ || !strokeVao_ || !strokeVbo_) return;
+
+    glClearColor(backgroundColor.R, backgroundColor.G, backgroundColor.B, backgroundColor.A);
+    glClear(GL_COLOR_BUFFER_BIT);
+
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    const CbnTemplate& tpl = cbnEngine.getTemplate();
+    int selectedIdx = cbnEngine.getSelectedColorIndex();
+
+    float left = -0.92f, right = 0.16f, top = 0.72f, bottom = -0.76f;
+    if (!tpl.regions.empty()) {
+        left = 10.0f; right = -10.0f; top = -10.0f; bottom = 10.0f;
+        for (size_t i = 0; i < tpl.regions.size(); ++i) {
+            for (size_t k = 0; k < tpl.regions[i].polyX.size(); ++k) {
+                left = (std::min)(left, tpl.regions[i].polyX[k]);
+                right = (std::max)(right, tpl.regions[i].polyX[k]);
+                bottom = (std::min)(bottom, tpl.regions[i].polyY[k]);
+                top = (std::max)(top, tpl.regions[i].polyY[k]);
+            }
+        }
+    }
+
+    if (!tpl.sourcePath.empty()) {
+        ensureCbnImageTexture(tpl.sourcePath);
+        if (cbnImageTex_ != 0 && fillShaderProgram_ != 0) {
+            float imgVerts[] = {
+                left,  bottom, 0.0f, 0.0f,
+                right, bottom, 1.0f, 0.0f,
+                right, top,    1.0f, 1.0f,
+
+                left,  bottom, 0.0f, 0.0f,
+                right, top,    1.0f, 1.0f,
+                left,  top,    0.0f, 1.0f
+            };
+            GLuint tmpVao = 0, tmpVbo = 0;
+            glGenVertexArrays(1, &tmpVao);
+            glGenBuffers(1, &tmpVbo);
+            glBindVertexArray(tmpVao);
+            glBindBuffer(GL_ARRAY_BUFFER, tmpVbo);
+            glBufferData(GL_ARRAY_BUFFER, sizeof(imgVerts), imgVerts, GL_STATIC_DRAW);
+            glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)0);
+            glEnableVertexAttribArray(0);
+            glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(float), (void*)(2 * sizeof(float)));
+            glEnableVertexAttribArray(1);
+
+            glUseProgram(fillShaderProgram_);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, cbnImageTex_);
+            glUniform1i(glGetUniformLocation(fillShaderProgram_, "fillTex"), 0);
+            glUniform1f(glGetUniformLocation(fillShaderProgram_, "layerOpacity"), 1.0f);
+            glDrawArrays(GL_TRIANGLES, 0, 6);
+            glBindTexture(GL_TEXTURE_2D, 0);
+            glUseProgram(0);
+
+            glBindVertexArray(0);
+            glDeleteBuffers(1, &tmpVbo);
+            glDeleteVertexArrays(1, &tmpVao);
+        }
+    }
+
+    strokeVao_->Bind();
+    strokeVbo_->Bind();
+    if (strokeShader_) {
+        strokeShader_->Activate();
+    }
+
+    for (size_t i = 0; i < tpl.regions.size(); ++i) {
+        const CbnRegion& reg = tpl.regions[i];
+        if (reg.polyX.size() < 3) continue;
+
+        if (reg.filled && reg.colorIndex >= 1 && reg.colorIndex <= static_cast<int>(tpl.palette.size())) {
+            Color4 fillCol = tpl.palette[reg.colorIndex - 1];
+            fillCol.A = 0.48f;
+
+            float cx = 0.0f, cy = 0.0f;
+            for (size_t k = 0; k < reg.polyX.size(); ++k) {
+                cx += reg.polyX[k];
+                cy += reg.polyY[k];
+            }
+            cx /= static_cast<float>(reg.polyX.size());
+            cy /= static_cast<float>(reg.polyY.size());
+
+            std::vector<Vector3> fanVerts;
+            for (size_t k = 0; k < reg.polyX.size(); ++k) {
+                size_t next = (k + 1) % reg.polyX.size();
+                fanVerts.push_back(Vector3(cx, cy, 0.0f, fillCol, 1.0f));
+                fanVerts.push_back(Vector3(reg.polyX[k], reg.polyY[k], 0.0f, fillCol, 1.0f));
+                fanVerts.push_back(Vector3(reg.polyX[next], reg.polyY[next], 0.0f, fillCol, 1.0f));
+            }
+            glBufferData(GL_ARRAY_BUFFER, sizeof(Vector3) * fanVerts.size(), fanVerts.data(), GL_DYNAMIC_DRAW);
+            glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(fanVerts.size()));
+        }
+
+        Color4 borderCol = (!reg.filled && reg.colorIndex == selectedIdx)
+            ? Color4(0.12f, 0.48f, 0.96f, 0.55f)
+            : Color4(0.35f, 0.35f, 0.40f, 0.16f);
+        float borderW = (!reg.filled && reg.colorIndex == selectedIdx) ? 1.5f : 1.0f;
+
+        std::vector<Vector3> outline;
+        for (size_t k = 0; k < reg.polyX.size(); ++k) {
+            outline.push_back(Vector3(reg.polyX[k], reg.polyY[k], 0.0f, borderCol, borderW));
+        }
+        outline.push_back(Vector3(reg.polyX.front(), reg.polyY.front(), 0.0f, borderCol, borderW));
+        drawSingleStroke(outline, 1.0f);
+    }
+
+    strokeVbo_->Unbind();
+    strokeVao_->Unbind();
+}
+
+bool RenderingEngine::saveFramebufferAsPng(int width, int height, const std::string& filePath) const {
+    if (width <= 0 || height <= 0 || filePath.empty()) return false;
+
+    std::vector<unsigned char> pixels(static_cast<size_t>(width) * height * 3);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+
+    for (int y = 0; y < height / 2; ++y) {
+        for (int x = 0; x < width * 3; ++x) {
+            std::swap(pixels[y * width * 3 + x], pixels[(height - 1 - y) * width * 3 + x]);
+        }
+    }
+
+    int written = stbi_write_png(filePath.c_str(), width, height, 3, pixels.data(), width * 3);
+    return (written != 0);
+}
