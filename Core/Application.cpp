@@ -1,4 +1,5 @@
 #include "Application.h"
+#include "../AnimationModule/GifEncoder.h"
 #include <iostream>
 #include <cmath>
 #include <windows.h>
@@ -7,6 +8,39 @@
 #include <Imgui/backends/imgui_impl_opengl3.h>
 
 namespace {
+    void appendSavedPngs(const std::string& directory,
+                         const std::string& modeLabel,
+                         std::vector<WorkItem>& recentWorks) {
+        const std::string searchPattern = directory + "\\*.png";
+        WIN32_FIND_DATAA findData;
+        HANDLE hFind = FindFirstFileA(searchPattern.c_str(), &findData);
+        if (hFind == INVALID_HANDLE_VALUE) return;
+
+        do {
+            if (!(findData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                const std::string fileName = findData.cFileName;
+                const std::string relativePath = directory + "\\" + fileName;
+                char fullPath[MAX_PATH] = { 0 };
+                GetFullPathNameA(relativePath.c_str(), MAX_PATH, fullPath, nullptr);
+                WorkItem item;
+                item.title = fileName;
+                item.filePath = fullPath;
+                item.modeLabel = modeLabel;
+                recentWorks.push_back(item);
+            }
+        } while (FindNextFileA(hFind, &findData));
+        FindClose(hFind);
+    }
+
+    bool ensureDirectory(const char* path) {
+        if (CreateDirectoryA(path, nullptr)) return true;
+        const DWORD error = GetLastError();
+        if (error != ERROR_ALREADY_EXISTS) return false;
+        const DWORD attributes = GetFileAttributesA(path);
+        return attributes != INVALID_FILE_ATTRIBUTES &&
+            (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    }
+
     bool strokesDiffer(const std::vector<Vector3>& a, const std::vector<Vector3>& b) {
         if (a.size() != b.size()) return true;
         for (size_t i = 0; i < a.size(); ++i) {
@@ -33,7 +67,6 @@ Application::Application()
       currentScreen_(AppScreen::Home),
       selectedCbnTemplate_(0),
       historyEngine_(120),
-      saveCounter_(0),
       statusTimer_(0.0f),
       currentMode_(PENCIL),
       isDrawingFreehand_(false),
@@ -72,26 +105,13 @@ Application::Application()
     gradientSettings_.stops.push_back({ 0.5f, Color4(0.95f, 0.5f, 0.1f, 1.0f) });
     gradientSettings_.stops.push_back({ 1.0f, Color4(0.9f, 0.15f, 0.25f, 1.0f) });
 
-    CreateDirectoryA("SavedWorks", nullptr);
-    WIN32_FIND_DATAA findData;
-    HANDLE hFind = FindFirstFileA("SavedWorks\\*.png", &findData);
-    if (hFind != INVALID_HANDLE_VALUE) {
-        do {
-            if (!(findData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
-                std::string fname = findData.cFileName;
-                char fullBuf[MAX_PATH] = { 0 };
-                std::string rel = "SavedWorks\\" + fname;
-                GetFullPathNameA(rel.c_str(), MAX_PATH, fullBuf, nullptr);
-                WorkItem w;
-                w.title = fname;
-                w.filePath = fullBuf;
-                w.modeLabel = "Saved PNG";
-                recentWorks_.push_back(w);
-                ++saveCounter_;
-            }
-        } while (FindNextFileA(hFind, &findData));
-        FindClose(hFind);
-    }
+    ensureDirectory("Saved");
+    ensureDirectory("Saved\\Animations");
+    ensureDirectory("Saved\\FreeCanvas");
+    ensureDirectory("Saved\\Coloring");
+    appendSavedPngs("Saved\\FreeCanvas", "Free Canvas", recentWorks_);
+    appendSavedPngs("Saved\\Coloring", "Color by Number", recentWorks_);
+    appendSavedPngs("SavedWorks", "Legacy Saved PNG", recentWorks_);
 }
 
 Application::~Application() {
@@ -103,32 +123,91 @@ void Application::setStatusNotice(const std::string& msg, float durationSec) {
     statusTimer_ = durationSec;
 }
 
+void Application::clearFrameInteractionState() {
+    historyEngine_.clear();
+    selectionEngine_.clearSelection();
+    isDrawingFreehand_ = false;
+    activeFreehandStroke_.clear();
+    freehandSampleCounter_ = 0;
+    isDrawingShape_ = false;
+    previewStroke_.clear();
+    isMovingStroke_ = false;
+    movingStrokeIdx_ = -1;
+    moveBeforeStroke_.clear();
+    isEditingPoint_ = false;
+    editingStrokeIdx_ = -1;
+    editingPointIdx_ = -1;
+    editBeforeStroke_.clear();
+}
+
 void Application::goHome() {
+    if (currentScreen_ == AppScreen::ColorByNumber) {
+        animationEngine_.stop(cbnEngine_);
+    }
+    else {
+        leaveFreeCanvas();
+    }
     currentScreen_ = AppScreen::Home;
     isDrawingFreehand_ = false;
     isDrawingShape_ = false;
     previewStroke_.clear();
 }
 
+void Application::leaveFreeCanvas() {
+    if (currentScreen_ != AppScreen::FreeCanvas) return;
+
+    animationEngine_.stop(layerEngine_);
+    clearFrameInteractionState();
+}
+
 void Application::openFreeCanvas() {
+    animationEngine_.activateTimeline(layerEngine_);
+    if (animationEngine_.getFrameCount() == 0) {
+        animationEngine_.addFrame(layerEngine_);
+    }
+    else {
+        const int selectedIndex = animationEngine_.getSelectedFrameIndex();
+        if (selectedIndex >= 0) {
+            animationEngine_.selectFrame(static_cast<std::size_t>(selectedIndex), layerEngine_);
+        }
+    }
     currentScreen_ = AppScreen::FreeCanvas;
 }
 
 void Application::openColorByNumber(int templateIdx) {
+    leaveFreeCanvas();
     selectedCbnTemplate_ = templateIdx;
     cbnEngine_.loadTemplate(templateIdx);
     currentScreen_ = AppScreen::ColorByNumber;
+    syncColoringAnimationArtwork();
 }
 
 void Application::selectCbnTemplate(int templateIdx) {
     selectedCbnTemplate_ = templateIdx;
     cbnEngine_.loadTemplate(templateIdx);
+    syncColoringAnimationArtwork();
     setStatusNotice("Loaded template: " + cbnEngine_.getTemplate().name, 2.5f);
 }
 
 void Application::resetCbnProgress() {
     cbnEngine_.resetProgress();
+    if (currentScreen_ == AppScreen::ColorByNumber) {
+        animationEngine_.captureCurrentFrame(cbnEngine_);
+    }
     setStatusNotice("Color by Number progress reset.", 2.0f);
+}
+
+void Application::syncColoringAnimationArtwork() {
+    const CbnTemplate& currentTemplate = cbnEngine_.getTemplate();
+    const std::string identity = currentTemplate.sourcePath.empty()
+        ? "builtin:" + std::to_string(cbnEngine_.getTemplateIndex())
+        : currentTemplate.sourcePath;
+    if (identity == coloringAnimationArtwork_) return;
+
+    coloringAnimationArtwork_ = identity;
+    animationEngine_.resetColoringTimeline(cbnEngine_);
+    historyEngine_.clear();
+    selectionEngine_.clearSelection();
 }
 
 void Application::openSavedWork(int workIdx) {
@@ -226,9 +305,15 @@ void Application::handleKeyPress(int key, int mods) {
 
     if (key == GLFW_KEY_Z && (mods & GLFW_MOD_CONTROL) != 0) {
         performUndo();
+        if (animationEngine_.isPlaying()) {
+            animationEngine_.captureCurrentFrame(layerEngine_);
+        }
     }
     else if (key == GLFW_KEY_Y && (mods & GLFW_MOD_CONTROL) != 0) {
         performRedo();
+        if (animationEngine_.isPlaying()) {
+            animationEngine_.captureCurrentFrame(layerEngine_);
+        }
     }
     else if (key == GLFW_KEY_BACKSPACE) {
         if ((mods & GLFW_MOD_SHIFT) != 0) {
@@ -236,6 +321,9 @@ void Application::handleKeyPress(int key, int mods) {
         }
         else {
             performUndo();
+        }
+        if (animationEngine_.isPlaying()) {
+            animationEngine_.captureCurrentFrame(layerEngine_);
         }
     }
 }
@@ -383,6 +471,12 @@ void Application::performClearAll() {
 }
 
 void Application::performSavePng() {
+    if (currentScreen_ != AppScreen::FreeCanvas &&
+        currentScreen_ != AppScreen::ColorByNumber) {
+        setStatusNotice("Save PNG is only available in a creative workspace.");
+        return;
+    }
+
     int fbW = 0, fbH = 0;
     glfwGetFramebufferSize(window_, &fbW, &fbH);
 
@@ -395,12 +489,23 @@ void Application::performSavePng() {
         renderingEngine_.renderColorByNumberScene(cbnEngine_, colorManager_.getBackgroundColor());
     }
 
-    CreateDirectoryA("SavedWorks", nullptr);
+    const bool isColoring = currentScreen_ == AppScreen::ColorByNumber;
+    const char* outputDirectory = isColoring ? "Saved\\Coloring" : "Saved\\FreeCanvas";
+    if (!ensureDirectory("Saved") || !ensureDirectory(outputDirectory)) {
+        setStatusNotice("Save failed: could not create the Saved output folder.", 4.0f);
+        std::cerr << "Could not create output folder: " << outputDirectory << "\n";
+        return;
+    }
 
-    ++saveCounter_;
-    std::string prefix = (currentScreen_ == AppScreen::ColorByNumber) ? "ColorByNumber_" : "Artwork_";
-    std::string fileName = prefix + std::to_string(saveCounter_) + ".png";
-    std::string relPath = "SavedWorks\\" + fileName;
+    const std::string prefix = isColoring ? "Coloring_" : "FreeCanvas_";
+    int fileNumber = 1;
+    std::string fileName;
+    std::string relPath;
+    do {
+        fileName = prefix + std::to_string(fileNumber) + ".png";
+        relPath = std::string(outputDirectory) + "\\" + fileName;
+        ++fileNumber;
+    } while (GetFileAttributesA(relPath.c_str()) != INVALID_FILE_ATTRIBUTES);
 
     bool ok = renderingEngine_.saveFramebufferAsPng(fbW, fbH, relPath);
     if (ok) {
@@ -411,10 +516,10 @@ void Application::performSavePng() {
         WorkItem item;
         item.title = fileName;
         item.filePath = absPath;
-        item.modeLabel = (currentScreen_ == AppScreen::ColorByNumber) ? "Color by Number" : "Free Canvas";
+        item.modeLabel = isColoring ? "Color by Number" : "Free Canvas";
         recentWorks_.push_back(item);
 
-        std::string msg = "Saved! -> SavedWorks\\" + fileName;
+        std::string msg = "Saved! -> " + relPath;
         setStatusNotice(msg, 4.0f);
         std::cout << "Saved to: " << absPath << " (" << fbW << "x" << fbH << ")\n";
     }
@@ -422,6 +527,120 @@ void Application::performSavePng() {
         setStatusNotice("Save failed!", 3.5f);
         std::cerr << "Failed to save PNG\n";
     }
+}
+
+void Application::performSaveGif() {
+    int fbW = 0;
+    int fbH = 0;
+    glfwGetFramebufferSize(window_, &fbW, &fbH);
+    const std::size_t frameCount = animationEngine_.getFrameCount();
+    const int selectedFrame = animationEngine_.getSelectedFrameIndex();
+    if (fbW <= 0 || fbH <= 0 || frameCount == 0 || selectedFrame < 0) {
+        setStatusNotice("Cannot export GIF: the animation has no frames or the window size is invalid.");
+        return;
+    }
+
+    animationEngine_.pause();
+    if (currentScreen_ == AppScreen::FreeCanvas) {
+        animationEngine_.captureCurrentFrame(layerEngine_);
+    }
+    else {
+        animationEngine_.captureCurrentFrame(cbnEngine_);
+    }
+
+    if (!ensureDirectory("Saved") || !ensureDirectory("Saved\\Animations")) {
+        setStatusNotice("GIF export failed: could not create the Saved\\Animations folder.", 5.0f);
+        std::cerr << "Could not create Saved\\Animations output folder.\n";
+        return;
+    }
+
+    int fileNumber = 1;
+    std::string fileName;
+    std::string relativePath;
+    do {
+        fileName = "Animation_" + std::to_string(fileNumber) + ".gif";
+        relativePath = "Saved\\Animations\\" + fileName;
+        ++fileNumber;
+    } while (GetFileAttributesA(relativePath.c_str()) != INVALID_FILE_ATTRIBUTES);
+
+    bool exportSucceeded = false;
+    std::string errorMessage;
+    {
+        animation::GifWriter writer;
+        const int delayCentiseconds =
+            (100 + animationEngine_.getFramesPerSecond() / 2) /
+            animationEngine_.getFramesPerSecond();
+        if (!writer.open(relativePath, fbW, fbH, delayCentiseconds, &errorMessage)) {
+            std::cerr << "Failed to start GIF export: " << errorMessage << "\n";
+        }
+        else {
+            std::vector<unsigned char> pixels;
+            bool framesSucceeded = true;
+            for (std::size_t i = 0; i < frameCount; ++i) {
+                const bool selected = currentScreen_ == AppScreen::FreeCanvas
+                    ? animationEngine_.selectFrame(i, layerEngine_)
+                    : animationEngine_.selectFrame(i, cbnEngine_);
+                if (!selected) {
+                    errorMessage = "Could not select an animation frame.";
+                    framesSucceeded = false;
+                    break;
+                }
+
+                if (currentScreen_ == AppScreen::FreeCanvas) {
+                    renderingEngine_.renderScene(
+                        layerEngine_, colorManager_.getBackgroundColor());
+                }
+                else {
+                    renderingEngine_.renderColorByNumberScene(
+                        cbnEngine_, Color4(0.96f, 0.96f, 0.98f, 1.0f));
+                }
+
+                if (!renderingEngine_.captureFramebufferRgb(fbW, fbH, pixels) ||
+                    !writer.writeFrame(pixels, &errorMessage)) {
+                    if (errorMessage.empty()) {
+                        errorMessage = "Could not capture a rendered animation frame.";
+                    }
+                    framesSucceeded = false;
+                    break;
+                }
+            }
+
+            const bool restored = currentScreen_ == AppScreen::FreeCanvas
+                ? animationEngine_.selectFrame(
+                    static_cast<std::size_t>(selectedFrame), layerEngine_)
+                : animationEngine_.selectFrame(
+                    static_cast<std::size_t>(selectedFrame), cbnEngine_);
+            if (!restored) {
+                errorMessage = "Could not restore the selected animation frame.";
+                framesSucceeded = false;
+            }
+            if (currentScreen_ == AppScreen::FreeCanvas) {
+                clearFrameInteractionState();
+            }
+            else {
+                historyEngine_.clear();
+                selectionEngine_.clearSelection();
+            }
+
+            if (framesSucceeded) {
+                exportSucceeded = writer.close(&errorMessage);
+            }
+        }
+    }
+
+    if (!exportSucceeded) {
+        DeleteFileA(relativePath.c_str());
+        const std::string message = errorMessage.empty()
+            ? "GIF export failed."
+            : "GIF export failed: " + errorMessage;
+        setStatusNotice(message, 5.0f);
+        std::cerr << message << "\n";
+        return;
+    }
+
+    setStatusNotice("Saved GIF -> " + relativePath, 4.0f);
+    std::cout << "Saved animation GIF to: " << relativePath
+              << " (" << fbW << "x" << fbH << ", " << frameCount << " frames)\n";
 }
 
 void Application::performSolidFill() {
@@ -755,6 +974,15 @@ void Application::renderUi() {
             this
         };
         mainWindow_.renderColorByNumberPanel(windowWidth_, cbnCtx);
+        syncColoringAnimationArtwork();
+        if (animationPanel_.render(animationEngine_, cbnEngine_)) {
+            historyEngine_.clear();
+            selectionEngine_.clearSelection();
+        }
+        if (animationPanel_.consumeGifExportRequest()) {
+            performSaveGif();
+        }
+        animationEngine_.captureCurrentFrame(cbnEngine_);
     }
     else {
         bool isEraser = (currentMode_ == ERASER);
@@ -804,8 +1032,36 @@ void Application::renderUi() {
         };
 
         mainWindow_.renderCanvasSidebar(windowWidth_, isArabic_, toolCtx, colorCtx, layerCtx);
+        if (animationPanel_.render(animationEngine_, layerEngine_)) {
+            clearFrameInteractionState();
+        }
+        if (animationPanel_.consumeGifExportRequest()) {
+            performSaveGif();
+        }
     }
 
+    if (animationEngine_.isPlaying()) {
+        const bool pointerEditingCanvas =
+            eventManager_.isLeftMouseDown() &&
+            !ImGui::GetIO().WantCaptureMouse;
+        const bool pointerReleased =
+            eventManager_.wasLeftMouseJustReleased() &&
+            !ImGui::GetIO().WantCaptureMouse;
+        const bool pointerEditingUi =
+            ImGui::GetIO().WantCaptureMouse &&
+            (eventManager_.isLeftMouseDown() ||
+             eventManager_.wasLeftMouseJustPressed() ||
+             eventManager_.wasLeftMouseJustReleased());
+        if (ImGui::IsAnyItemActive() || pointerEditingUi ||
+            pointerEditingCanvas || pointerReleased) {
+            if (currentScreen_ == AppScreen::FreeCanvas) {
+                animationEngine_.captureCurrentFrame(layerEngine_);
+            }
+            else if (currentScreen_ == AppScreen::ColorByNumber) {
+                animationEngine_.captureCurrentFrame(cbnEngine_);
+            }
+        }
+    }
     ImGui::Render();
     ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 }
@@ -831,7 +1087,31 @@ int Application::run() {
         eventManager_.beginFrame(window_);
         bool pointerOverUi = io.WantCaptureMouse;
 
-        updateInputAndTools(pointerOverUi);
+        if (currentScreen_ == AppScreen::FreeCanvas) {
+            const bool canvasGestureInProgress =
+                !pointerOverUi &&
+                (eventManager_.isLeftMouseDown() ||
+                 eventManager_.wasLeftMouseJustReleased() ||
+                 isDrawingFreehand_ || isDrawingShape_ ||
+                 isMovingStroke_ || isEditingPoint_);
+            if (canvasGestureInProgress) {
+                animationEngine_.deferPlaybackUpdate();
+            }
+            else if (animationEngine_.update(layerEngine_)) {
+                clearFrameInteractionState();
+            }
+            updateInputAndTools(pointerOverUi);
+        }
+        else if (currentScreen_ == AppScreen::ColorByNumber) {
+            if (animationEngine_.update(cbnEngine_)) {
+                historyEngine_.clear();
+                selectionEngine_.clearSelection();
+            }
+            updateInputAndTools(pointerOverUi);
+        }
+        else {
+            updateInputAndTools(pointerOverUi);
+        }
 
         if (currentScreen_ == AppScreen::Home) {
             glClearColor(0.11f, 0.13f, 0.17f, 1.0f);

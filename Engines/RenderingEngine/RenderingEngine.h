@@ -35,6 +35,8 @@ public:
                                   const Color4& backgroundColor);
 
     bool saveFramebufferAsPng(int width, int height, const std::string& filePath) const;
+    bool captureFramebufferRgb(int width, int height,
+                               std::vector<unsigned char>& pixels) const;
 
 private:
     void ensureLayerTextures(int layerCount);

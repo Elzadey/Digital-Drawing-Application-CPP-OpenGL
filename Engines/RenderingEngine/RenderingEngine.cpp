@@ -371,3 +371,20 @@ bool RenderingEngine::saveFramebufferAsPng(int width, int height, const std::str
     int written = stbi_write_png(filePath.c_str(), width, height, 3, pixels.data(), width * 3);
     return (written != 0);
 }
+
+bool RenderingEngine::captureFramebufferRgb(int width, int height,
+                                            std::vector<unsigned char>& pixels) const {
+    if (width <= 0 || height <= 0) return false;
+
+    pixels.resize(static_cast<size_t>(width) * height * 3);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+
+    for (int y = 0; y < height / 2; ++y) {
+        for (int x = 0; x < width * 3; ++x) {
+            std::swap(pixels[y * width * 3 + x],
+                      pixels[(height - 1 - y) * width * 3 + x]);
+        }
+    }
+    return glGetError() == GL_NO_ERROR;
+}
