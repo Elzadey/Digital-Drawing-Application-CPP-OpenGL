@@ -40,6 +40,13 @@ struct CbnAssetEntry {
     std::string filePath;
 };
 
+struct ColorByNumberAnimationState {
+    std::string sourcePath;
+    std::vector<bool> filledRegions;
+    std::vector<Color4> palette;
+    int selectedColorIndex = 1;
+};
+
 class ColorByNumberEngine {
 public:
     ColorByNumberEngine();
@@ -66,6 +73,8 @@ public:
     // Flood-fills strictly inside closed black-line boundaries at (ndcX, ndcY)
     bool tryFillAt(float ndcX, float ndcY, bool requireMatchingColor = false);
     void resetProgress();
+    ColorByNumberAnimationState captureAnimationState() const;
+    bool restoreAnimationState(const ColorByNumberAnimationState& state);
 
     int getFilledCount() const;
     int getTotalCount() const;

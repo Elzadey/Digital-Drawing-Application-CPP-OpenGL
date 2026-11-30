@@ -25,6 +25,9 @@
     <Filter Include="stb_image">
       <UniqueIdentifier>{2b3136fb-3d9f-459d-9f92-09aaa5541840}</UniqueIdentifier>
     </Filter>
+    <Filter Include="AnimationModule">
+      <UniqueIdentifier>{5aee9b56-98c3-4f75-bbf0-409b4e17d321}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="glad.c">
@@ -62,6 +65,18 @@
     </ClCompile>
     <ClCompile Include="VAO.cpp">
       <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="AnimationModule\AnimationEngine.cpp">
+      <Filter>AnimationModule</Filter>
+    </ClCompile>
+    <ClCompile Include="AnimationModule\AnimationFrame.cpp">
+      <Filter>AnimationModule</Filter>
+    </ClCompile>
+    <ClCompile Include="AnimationModule\GifEncoder.cpp">
+      <Filter>AnimationModule</Filter>
+    </ClCompile>
+    <ClCompile Include="AnimationModule\AnimationPanel.cpp">
+      <Filter>AnimationModule</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
@@ -109,6 +124,18 @@
     </ClInclude>
     <ClInclude Include="modes.h">
       <Filter>Resource Files</Filter>
+    </ClInclude>
+    <ClInclude Include="AnimationModule\AnimationEngine.h">
+      <Filter>AnimationModule</Filter>
+    </ClInclude>
+    <ClInclude Include="AnimationModule\AnimationFrame.h">
+      <Filter>AnimationModule</Filter>
+    </ClInclude>
+    <ClInclude Include="AnimationModule\GifEncoder.h">
+      <Filter>AnimationModule</Filter>
+    </ClInclude>
+    <ClInclude Include="AnimationModule\AnimationPanel.h">
+      <Filter>AnimationModule</Filter>
     </ClInclude>
     <ClInclude Include="stb_image\stb_image.h">
       <Filter>stb_image</Filter>

@@ -70,7 +70,7 @@ void HomePanel::render(int windowWidth, int windowHeight, HomePanelContext& ctx)
     ImGui::Spacing();
 
     ImGui::TextColored(ImVec4(0.95f, 0.85f, 0.35f, 1.0f), "Recent & Saved Works");
-    ImGui::TextUnformatted("Saved folder: SavedWorks\\");
+    ImGui::TextUnformatted("Saved folder: Saved\\");
     ImGui::Spacing();
 
     ImGui::BeginChild("RecentWorksList", ImVec2(-1.0f, -1.0f), true);

@@ -162,6 +162,10 @@
     <ClCompile Include="VBO.cpp" />
     <ClCompile Include="Core\Application.cpp" />
     <ClCompile Include="Core\EventManager.cpp" />
+    <ClCompile Include="AnimationModule\AnimationEngine.cpp" />
+    <ClCompile Include="AnimationModule\AnimationFrame.cpp" />
+    <ClCompile Include="AnimationModule\GifEncoder.cpp" />
+    <ClCompile Include="AnimationModule\AnimationPanel.cpp" />
     <ClCompile Include="Engines\BrushEngine\BrushEngine.cpp" />
     <ClCompile Include="Engines\ColoringEngine\ColoringEngine.cpp" />
     <ClCompile Include="Engines\ColorManagementEngine\ColorManagementEngine.cpp" />
@@ -191,6 +195,10 @@
     <ClInclude Include="Imgui\imstb_textedit.h" />
     <ClInclude Include="Imgui\imstb_truetype.h" />
     <ClInclude Include="modes.h" />
+    <ClInclude Include="AnimationModule\AnimationEngine.h" />
+    <ClInclude Include="AnimationModule\AnimationFrame.h" />
+    <ClInclude Include="AnimationModule\GifEncoder.h" />
+    <ClInclude Include="AnimationModule\AnimationPanel.h" />
     <ClInclude Include="shaderClass.h" />
     <ClInclude Include="stb_image\stb_image.h" />
     <ClInclude Include="stb_image\stb_image_resize2.h" />

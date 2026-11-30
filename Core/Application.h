@@ -20,6 +20,7 @@
 #include "../Engines/TransformationEngine/TransformationEngine.h"
 #include "../Engines/ColoringEngine/ColoringEngine.h"
 #include "../Engines/ColorByNumberEngine/ColorByNumberEngine.h"
+#include "../AnimationModule/AnimationPanel.h"
 #include "../UI/MainWindow.h"
 #include "../UI/HomePanel.h"
 
@@ -48,10 +49,13 @@ private:
     void cleanup();
 
     void updateInputAndTools(bool pointerOverUi);
+    void clearFrameInteractionState();
     void renderUi();
     void setStatusNotice(const std::string& msg, float durationSec = 3.0f);
 
     void goHome();
+    void leaveFreeCanvas();
+    void syncColoringAnimationArtwork();
     void openFreeCanvas();
     void openColorByNumber(int templateIdx);
     void selectCbnTemplate(int templateIdx);
@@ -64,6 +68,7 @@ private:
     void performRedo();
     void performClearAll();
     void performSavePng();
+    void performSaveGif();
     void performSolidFill();
     void performReplaceColor();
     void performApplyGradient();
@@ -115,11 +120,13 @@ private:
     TransformationEngine transformationEngine_;
     ColoringEngine coloringEngine_;
     ColorByNumberEngine cbnEngine_;
+    animation::AnimationEngine animationEngine_;
+    animation::AnimationPanel animationPanel_;
+    std::string coloringAnimationArtwork_;
     MainWindow mainWindow_;
     HomePanel homePanel_;
 
     std::vector<WorkItem> recentWorks_;
-    int saveCounter_;
     std::string statusMessage_;
     float statusTimer_;
 

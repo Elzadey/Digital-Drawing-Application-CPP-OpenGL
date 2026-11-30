@@ -547,6 +547,34 @@ void ColorByNumberEngine::resetProgress() {
     rebuildRenderedRgbaFromRegions();
 }
 
+ColorByNumberAnimationState ColorByNumberEngine::captureAnimationState() const {
+    ColorByNumberAnimationState state;
+    state.sourcePath = template_.sourcePath;
+    state.palette = template_.palette;
+    state.selectedColorIndex = selectedColorIndex_;
+    state.filledRegions.reserve(template_.regions.size());
+    for (size_t i = 0; i < template_.regions.size(); ++i) {
+        state.filledRegions.push_back(template_.regions[i].filled);
+    }
+    return state;
+}
+
+bool ColorByNumberEngine::restoreAnimationState(const ColorByNumberAnimationState& state) {
+    if (state.sourcePath != template_.sourcePath ||
+        state.filledRegions.size() != template_.regions.size() ||
+        state.palette.size() != template_.palette.size()) {
+        return false;
+    }
+
+    template_.palette = state.palette;
+    selectedColorIndex_ = state.selectedColorIndex;
+    for (size_t i = 0; i < template_.regions.size(); ++i) {
+        template_.regions[i].filled = state.filledRegions[i];
+    }
+    rebuildRenderedRgbaFromRegions();
+    return true;
+}
+
 int ColorByNumberEngine::getFilledCount() const {
     int count = 0;
     for (size_t i = 0; i < template_.regions.size(); ++i) {
@@ -598,6 +626,4 @@ void ColorByNumberEngine::buildGardenButterflyTemplate() {
     template_.colorNames = { "Slot 1", "Slot 2" };
     template_.regions.clear();
 }
-
-
 
