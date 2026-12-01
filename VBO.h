@@ -8,7 +8,7 @@ class VBO
 {
 public:
 	// Reference ID of the Vertex Buffer Object
-	GLuint ID;
+	GLuint ID = 0;
 	// Constructor that generates a Vertex Buffer Object and links it to vertices
 	VBO(std::vector<Vector3>& vertices, GLsizeiptr size);
 	VBO();

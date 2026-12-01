@@ -7,13 +7,30 @@ VAO::VAO()
 }
 
 // Links a VBO to the VAO using a certain layout
-void VAO::LinkVBO(VBO& VBO, GLuint layout, GLuint count, GLuint type, GLsizeiptr stride, void* offest)
+
+void VAO::LinkVBO(VBO& VBO, GLuint layout, GLuint count,
+                  GLuint type, GLsizeiptr stride, void* offest)
 {
-	VBO.Bind();
-	glVertexAttribPointer(layout, count, type, GL_FALSE, stride, offest);
-	glEnableVertexAttribArray(layout);
-	VBO.Unbind();
+    this->Bind();
+
+    VBO.Bind();
+
+    glVertexAttribPointer(
+        layout,
+        count,
+        type,
+        GL_FALSE,
+        stride,
+        offest
+    );
+
+    glEnableVertexAttribArray(layout);
+
+    VBO.Unbind();
+
+    this->Unbind();
 }
+
 
 // Binds the VAO
 void VAO::Bind()
@@ -30,5 +47,8 @@ void VAO::Unbind()
 // Deletes the VAO
 void VAO::Delete()
 {
-	glDeleteVertexArrays(1, &ID);
+    if (ID != 0) {
+        glDeleteVertexArrays(1, &ID);
+        ID = 0;
+    }
 }

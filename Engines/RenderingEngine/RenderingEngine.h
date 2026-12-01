@@ -50,9 +50,14 @@ private:
     VBO* strokeVbo_;
     Shader* strokeShader_;
 
-    GLuint fillShaderProgram_;
-    GLuint quadVao_;
-    GLuint quadVbo_;
+    GLuint fillShaderProgram_ = 0;
+
+    // Fullscreen quad resources
+    GLuint quadVao_ = 0;
+    GLuint quadVbo_ = 0;
+    // Color By Number rendering resources
+    GLuint cbnVao_ = 0;
+    GLuint cbnVbo_ = 0;
 
     GLuint cbnDynTex_ = 0;
     int cbnDynW_ = 0;

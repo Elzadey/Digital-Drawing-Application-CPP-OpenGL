@@ -140,13 +140,21 @@ bool LayerEngine::moveLayerDown(int index) {
 void LayerEngine::ensureAllFillBuffers(int width, int height) {
     if (width <= 0 || height <= 0) return;
 
+    const size_t expectedSize =
+        static_cast<size_t>(width) *
+        static_cast<size_t>(height) * 4;
+
     for (size_t i = 0; i < layers_.size(); ++i) {
         PaintLayer& layer = layers_[i];
-        if (layer.fillWidth != width || layer.fillHeight != height ||
-            static_cast<int>(layer.fillBuffer.size()) != width * height * 4) {
+
+        if (layer.fillWidth != width ||
+            layer.fillHeight != height ||
+            layer.fillBuffer.size() != expectedSize) {
+
             layer.fillWidth = width;
             layer.fillHeight = height;
-            layer.fillBuffer.assign(static_cast<size_t>(width) * height * 4, 0);
+
+            layer.fillBuffer.assign(expectedSize, 0);
             layer.fillDirty = true;
         }
     }
