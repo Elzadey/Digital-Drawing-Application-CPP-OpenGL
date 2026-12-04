@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <vector>
 #include <string>
@@ -23,6 +23,11 @@
 #include "../AnimationModule/AnimationPanel.h"
 #include "../UI/MainWindow.h"
 #include "../UI/HomePanel.h"
+#include "../UI/AppState.h"
+#include "../UI/SplashScreen.h"
+#include "../UI/LoginScreen.h"
+#include "../UI/HomeScreen.h"
+#include "../UI/ColorTogetherScreen.h"
 
 class Application : public IHistoryTarget {
 public:
@@ -88,6 +93,10 @@ private:
     static void cbResetCbnProgress(void* userData);
     static void cbOpenSavedWork(int workIdx, void* userData);
     static void cbRemoveWork(int workIdx, void* userData);
+    static void cbColorTogether(void* userData);
+    static void cbDrawTogether(void* userData);
+    static void cbNewProject(void* userData);
+    static void cbOpenDrawing(int globalAssetIdx, void* userData);
 
     static void cbSelectMode(int mode, void* userData);
     static void cbUndo(void* userData);
@@ -125,6 +134,14 @@ private:
     std::string coloringAnimationArtwork_;
     MainWindow mainWindow_;
     HomePanel homePanel_;
+
+    // New UI flow: Splash -> Login -> Home
+    ui::AppState appState_;
+    ui::SplashScreen splashScreen_;
+    ui::LoginScreen loginScreen_;
+    ui::HomeScreen homeScreen_;
+    ui::ColorTogetherScreen colorTogetherScreen_;
+    bool pastelThemeActive_ = false;
 
     std::vector<WorkItem> recentWorks_;
     std::string statusMessage_;

@@ -1,5 +1,6 @@
 #include "Application.h"
 #include "../AnimationModule/GifEncoder.h"
+#include "../UI/AppTheme.h"
 #include <iostream>
 #include <cmath>
 #include <windows.h>
@@ -151,6 +152,7 @@ void Application::goHome() {
     isDrawingFreehand_ = false;
     isDrawingShape_ = false;
     previewStroke_.clear();
+    appState_.navigate(ui::Screen::Home);
 }
 
 void Application::leaveFreeCanvas() {
@@ -172,6 +174,7 @@ void Application::openFreeCanvas() {
         }
     }
     currentScreen_ = AppScreen::FreeCanvas;
+    appState_.navigate(ui::Screen::DrawingBoard);
 }
 
 void Application::openColorByNumber(int templateIdx) {
@@ -180,6 +183,7 @@ void Application::openColorByNumber(int templateIdx) {
     cbnEngine_.loadTemplate(templateIdx);
     currentScreen_ = AppScreen::ColorByNumber;
     syncColoringAnimationArtwork();
+    appState_.navigate(ui::Screen::ColoringBoard);
 }
 
 void Application::selectCbnTemplate(int templateIdx) {
@@ -942,26 +946,61 @@ void Application::updateInputAndTools(bool pointerOverUi) {
 }
 
 void Application::renderUi() {
+    // Pastel theme for Splash/Login/Home, dark theme for the drawing workspaces.
+    const bool pastel = !appState_.isWorkspace();
+    if (pastel != pastelThemeActive_) {
+        if (pastel) ui::theme::apply();
+        else ImGui::StyleColorsDark();
+        pastelThemeActive_ = pastel;
+    }
+
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
 
-    mainWindow_.renderTopBar(windowWidth_, isArabic_, currentScreen_, statusMessage_, statusTimer_,
-                             &Application::cbGoHome, &Application::cbSavePng, this);
+    appState_.tick(ImGui::GetIO().DeltaTime);
 
-    if (currentScreen_ == AppScreen::Home) {
-        HomePanelContext homeCtx{
-            isArabic_,
-            recentWorks_,
-            selectedCbnTemplate_,
-            &Application::cbOpenFreeCanvas,
-            &Application::cbOpenColorByNumber,
-            &Application::cbOpenSavedWork,
-            &Application::cbRemoveWork,
-            this
-        };
-        homePanel_.render(windowWidth_, windowHeight_, homeCtx);
-        isArabic_ = homeCtx.isArabic;
+    if (appState_.isWorkspace()) {
+        mainWindow_.renderTopBar(windowWidth_, isArabic_, currentScreen_, statusMessage_, statusTimer_,
+                                 &Application::cbGoHome, &Application::cbSavePng, this);
+    }
+
+    if (!appState_.isWorkspace()) {
+        appState_.isArabic = isArabic_;
+        switch (appState_.current()) {
+        case ui::Screen::Splash:
+            splashScreen_.render(appState_, windowWidth_, windowHeight_);
+            break;
+        case ui::Screen::Login: {
+            ui::LoginContext loginCtx;
+            loginScreen_.render(appState_, windowWidth_, windowHeight_, loginCtx);
+            break;
+        }
+        case ui::Screen::ColorTogether:
+        case ui::Screen::Gallery: {
+            ui::ColorTogetherContext ctCtx{
+                cbnEngine_,
+                &Application::cbOpenDrawing,
+                this
+            };
+            colorTogetherScreen_.render(appState_, windowWidth_, windowHeight_, ctCtx);
+            break;
+        }
+        default: {
+            ui::HomeContext homeCtx{
+                recentWorks_,
+                &Application::cbColorTogether,
+                &Application::cbDrawTogether,
+                &Application::cbNewProject,
+                &Application::cbOpenSavedWork,
+                &Application::cbRemoveWork,
+                this
+            };
+            homeScreen_.render(appState_, windowWidth_, windowHeight_, homeCtx);
+            break;
+        }
+        }
+        isArabic_ = appState_.isArabic;
     }
     else if (currentScreen_ == AppScreen::ColorByNumber) {
         ColorByNumberUiContext cbnCtx{
@@ -1173,6 +1212,26 @@ void Application::cbOpenSavedWork(int workIdx, void* userData) {
 void Application::cbRemoveWork(int workIdx, void* userData) {
     Application* self = static_cast<Application*>(userData);
     if (self) self->removeSavedWork(workIdx);
+}
+
+void Application::cbColorTogether(void* userData) {
+    Application* self = static_cast<Application*>(userData);
+    if (self) self->appState_.navigate(ui::Screen::ColorTogether);
+}
+
+void Application::cbOpenDrawing(int globalAssetIdx, void* userData) {
+    Application* self = static_cast<Application*>(userData);
+    if (self) self->openColorByNumber(globalAssetIdx);
+}
+
+void Application::cbDrawTogether(void* userData) {
+    Application* self = static_cast<Application*>(userData);
+    if (self) self->openFreeCanvas();
+}
+
+void Application::cbNewProject(void* userData) {
+    Application* self = static_cast<Application*>(userData);
+    if (self) self->openFreeCanvas();
 }
 
 void Application::cbSelectMode(int mode, void* userData) {

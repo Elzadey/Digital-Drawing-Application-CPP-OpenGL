@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|Win32">
@@ -182,9 +182,23 @@
     <ClCompile Include="UI\ToolPanel.cpp" />
     <ClCompile Include="Engines\ColorByNumberEngine\ColorByNumberEngine.cpp" />
     <ClCompile Include="UI\HomePanel.cpp" />
+    <ClCompile Include="UI\ThumbCache.cpp" />
+    <ClCompile Include="UI\Icons.cpp" />
+    <ClCompile Include="UI\AppTheme.cpp" />
+    <ClCompile Include="UI\SplashScreen.cpp" />
+    <ClCompile Include="UI\LoginScreen.cpp" />
+    <ClCompile Include="UI\HomeScreen.cpp" /><ClCompile Include="UI\ColorTogetherScreen.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="Color4.h" />
+    <ClInclude Include="UI\ThumbCache.h" />
+    <ClInclude Include="UI\Icons.h" />
+    <ClInclude Include="UI\ColorTogetherScreen.h" />
+    <ClInclude Include="UI\HomeScreen.h" />
+    <ClInclude Include="UI\LoginScreen.h" />
+    <ClInclude Include="UI\SplashScreen.h" />
+    <ClInclude Include="UI\AppTheme.h" />
+    <ClInclude Include="UI\AppState.h" />
     <ClInclude Include="Imgui\backends\imgui_impl_glfw.h" />
     <ClInclude Include="Imgui\backends\imgui_impl_opengl3.h" />
     <ClInclude Include="Imgui\backends\imgui_impl_opengl3_loader.h" />

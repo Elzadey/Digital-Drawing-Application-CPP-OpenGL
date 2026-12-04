@@ -1,6 +1,5 @@
 #include "EventManager.h"
 #include "Application.h"
-#include <iostream>
 
 EventManager::EventManager()
     : app_(nullptr),
@@ -73,20 +72,13 @@ void EventManager::onCursorPos(GLFWwindow* window, double xpos, double ypos) {
     if (self) {
         self->mouseX_ = static_cast<float>(xpos);
         self->mouseY_ = static_cast<float>(ypos);
-        std::cout << "Cursor at: (" << xpos << ", " << ypos << ")\n";
     }
 }
 
 void EventManager::onKey(GLFWwindow* window, int key, int scancode, int action, int mods) {
     (void)scancode;
     EventManager* self = static_cast<EventManager*>(glfwGetWindowUserPointer(window));
-    if (action == GLFW_PRESS) {
-        std::cout << "Key pressed: " << key << std::endl;
-        if (self && self->app_) {
-            self->app_->handleKeyPress(key, mods);
-        }
-    }
-    else if (action == GLFW_RELEASE) {
-        std::cout << "Key released: " << key << std::endl;
+    if (action == GLFW_PRESS && self && self->app_) {
+        self->app_->handleKeyPress(key, mods);
     }
 }
