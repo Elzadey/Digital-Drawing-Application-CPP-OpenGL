@@ -120,5 +120,56 @@ If you have `.pdf` files inside `Color_by_Number/`, you can convert all pages in
    ```
 2. Run the conversion command from the project root:
    ```powershell
-   $root="D:\Paint\Color_by_Number"; $dpi=200; $py="import sys, fitz; from pathlib import Path; m=fitz.Matrix(int(sys.argv[2])/72,int(sys.argv[2])/72); [ (lambda d,t: (t.mkdir(parents=True,exist_ok=True), [ d[p].get_pixmap(matrix=m,alpha=False).save(str(t/f'{f.stem}_p{p+1:03d}.png')) for p in range(len(d)) ], d.close() ) )(fitz.open(f), f.parent / f.stem) for f in sorted(Path(sys.argv[1]).rglob('*.pdf')) ]"; python -c $py $root $dpi
+   $root="D:\Paint\Color_by_Number"; $dpi=200; $py="import sys, fitz; from pathlib import Path; m=fitz.Matrix(int(sys.# Paint Studio
+
+A desktop digital drawing, coloring, and 2D animation studio built with **C++14**, **OpenGL/GLFW**, and **Dear ImGui**, structured with a modular engine layer and a multi-screen sticker-themed UI.
+
+## Architecture & Key Modules
+
+* **Core (`Core/Application.h`, `Core/Application.cpp`, `Core/EventManager.cpp`)**: Coordinates window/OpenGL/ImGui initialization, input & tool state, undo/redo history, PNG/GIF export, and navigation between screens and workspaces.
+* **UI Navigation & State (`UI/AppState.h`, `UI/AppTheme.h/cpp`, `UI/Icons.h/cpp`, `UI/ThumbCache.h/cpp`)**: Manages screen flow (`Splash`, `Login`, `Home`, `ColorTogether`, `Gallery`, `ColoringBoard`, `DrawingBoard`), sticker theme & fonts, custom vector icons/avatars, and lazy thumbnail loading.
+* **Screens (`UI/SplashScreen.*`, `UI/LoginScreen.*`, `UI/HomeScreen.*`, `UI/ColorTogetherScreen.*`)**: Entry loading screen, nickname & animal buddy play card, saved pictures gallery ("My pictures"), and coloring categories/galleries.
+* **Workspace (`UI/WorkspaceUI.*`)**: Top bar, left icon tool strip, and right tabbed sidebar (`Brush & shapes`, `Color & fill`, `Layers & history`, `Animation`, `Selection & transform`, `Symmetry & grid`).
+* **Engines (`Engines/`)**: Dedicated modules for brush strokes, shapes, layers, coloring/fills, selection, transformations, drawing/symmetry/grid, history, and color-by-number templates alongside the animation timeline & GIF encoder.
+
+## UI & Screens Overview
+
+### Entry, Profile & Saved Works
+
+| View | Description | Preview |
+| --- | --- | --- |
+| Splash | Loading screen before entering the play card | ![Splash](images/loadingtoapp.png) |
+| Play Card | Nickname, animal buddy, mode selector, round timer, and "My pictures" access | ![Play Card](images/homepage.png) |
+| My Pictures | Saved creations gallery with quick open and remove actions | ![My Pictures](images/myprojects.png) |
+
+### Coloring Categories & Galleries
+
+| View | Description | Preview |
+| --- | --- | --- |
+| Categories | Browse coloring categories and rescan `Color_by_Number` | ![Categories](images/category.png) |
+| Anime Gallery | Anime coloring templates | ![Anime Gallery](images/anime.png) |
+| Cartoon Gallery | Cartoon coloring templates | ![Cartoon Gallery](images/cartoon.png) |
+| Flowers Gallery | Floral coloring templates | ![Flowers Gallery](images/flowers.png) |
+| Garden Gallery | Garden coloring templates | ![Garden Gallery](images/garden.png) |
+| Islamik Gallery | Islamic art coloring templates | ![Islamik Gallery](images/islamik.png) |
+| Real World Gallery | Real-world scene coloring templates | ![Real World Gallery](images/realworld.png) |
+
+### Workspaces & Sidebar Tabs
+
+| View / Tab | Description | Preview |
+| --- | --- | --- |
+| Free Canvas | Multi-layer free drawing workspace | ![Free Canvas](images/drawingengine.png) |
+| Color by Number | Numbered region coloring workspace with progress tracking | ![Color by Number](images/coloringengine.png) |
+| Brush & Shapes | Brush type, size, opacity, hardness, spacing, flow, smoothing, and shape settings | ![Brush & Shapes](images/brushsetting.png) |
+| Color & Fill | Active colors, fill options, color replacement, and gradients | ![Color & Fill](images/colorfill.png) |
+| Layers & History | Layer management, opacity/visibility/lock, and history controls | ![Layers & History](images/layers.png) |
+| Animation | Frame timeline, playback controls, and GIF export | ![Animation](images/animation.png) |
+| Selection & Transform | Selection tools, scale, rotation, center positioning, and point editing | ![Selection & Transform](images/transformation.png) |
+| Symmetry & Grid | Horizontal/vertical mirror symmetry and grid snapping controls | ![Symmetry & Grid](images/symmetry.png) |
+
+## Build & Run
+
+1. Open `paintApplication.vcxproj` in Visual Studio.
+2. Select **Debug** or **Release** with **x64** and build the solution.
+3. *(Optional)* Place `Fredoka.ttf` and `Nunito.ttf` inside a `fonts/` directory next to the executable for custom display and body fonts (falls back to Segoe UI automatically).argv[2])/72,int(sys.argv[2])/72); [ (lambda d,t: (t.mkdir(parents=True,exist_ok=True), [ d[p].get_pixmap(matrix=m,alpha=False).save(str(t/f'{f.stem}_p{p+1:03d}.png')) for p in range(len(d)) ], d.close() ) )(fitz.open(f), f.parent / f.stem) for f in sorted(Path(sys.argv[1]).rglob('*.pdf')) ]"; python -c $py $root $dpi
    ```
