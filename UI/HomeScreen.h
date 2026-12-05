@@ -17,17 +17,10 @@ struct HomeContext {
     void* userData = nullptr;
 };
 
+// "My pictures": everything you saved, as tilted polaroid cards.
 class HomeScreen {
 public:
     void render(AppState& app, int windowWidth, int windowHeight, HomeContext& ctx);
-
-private:
-    enum Tab { Dashboard, MyProjects, Shared, Templates, Settings };
-    int tab_ = Dashboard;
-
-    void renderSidebar(AppState& app, float height);
-    void renderHero(HomeContext& ctx, float availW);
-    void renderProjects(HomeContext& ctx, float availW, bool dashboard);
 };
 
 } // namespace ui

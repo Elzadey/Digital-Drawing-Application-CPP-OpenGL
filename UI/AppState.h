@@ -4,6 +4,15 @@
 
 namespace ui {
 
+inline const char* playModeName(int mode) {
+    switch (mode) {
+    case 0: return "Color together";
+    case 1: return "Color by number";
+    case 2: return "Draw together";
+    default: return "Just you";
+    }
+}
+
 // Every screen in the platform. Phases 1-3 are implemented first;
 // the rest are placeholders so navigation never needs to change later.
 enum class Screen {
@@ -56,6 +65,8 @@ public:
     const UserSession& session() const { return session_; }
 
     bool isArabic = false;
+    int playMode = 0;        // 0 color together, 1 color by number, 2 draw together, 3 just you
+    int timerMinutes = 0;    // round timer picked on the play card (0 = off)
 
 private:
     Screen current_ = Screen::Splash;

@@ -28,6 +28,7 @@
 #include "../UI/LoginScreen.h"
 #include "../UI/HomeScreen.h"
 #include "../UI/ColorTogetherScreen.h"
+#include "../UI/WorkspaceUI.h"
 
 class Application : public IHistoryTarget {
 public:
@@ -97,6 +98,9 @@ private:
     static void cbDrawTogether(void* userData);
     static void cbNewProject(void* userData);
     static void cbOpenDrawing(int globalAssetIdx, void* userData);
+    static void cbPlay(int mode, void* userData);
+    static void cbRenderAnimationTab(float x, float y, float w, float h, void* userData);
+    void renderAnimationTab(float x, float y, float w, float h);
 
     static void cbSelectMode(int mode, void* userData);
     static void cbUndo(void* userData);
@@ -135,13 +139,13 @@ private:
     MainWindow mainWindow_;
     HomePanel homePanel_;
 
-    // New UI flow: Splash -> Login -> Home
+    // UI flow: Splash -> Play card (Login) -> categories -> gallery -> workspace
     ui::AppState appState_;
     ui::SplashScreen splashScreen_;
     ui::LoginScreen loginScreen_;
-    ui::HomeScreen homeScreen_;
+    ui::HomeScreen homeScreen_;            // "My pictures"
     ui::ColorTogetherScreen colorTogetherScreen_;
-    bool pastelThemeActive_ = false;
+    ui::WorkspaceUI workspaceUi_;
 
     std::vector<WorkItem> recentWorks_;
     std::string statusMessage_;

@@ -228,4 +228,10 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
+  <ItemGroup>
+    <ClCompile Include="UI\WorkspaceUI.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="UI\WorkspaceUI.h" />
+  </ItemGroup>
 </Project>

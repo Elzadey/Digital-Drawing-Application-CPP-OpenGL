@@ -1,71 +1,86 @@
 #pragma once
 
 #include <string>
-#include <type_traits>
+#include <unordered_map>
 #include <Imgui/imgui.h>
 
 namespace ui {
 
-struct TileOptions {
-    bool cover = true;
-    float rounding = 22.0f;
-    ImU32 tint = IM_COL32(240, 238, 252, 255);
-    const char* badge = nullptr;
-    const char* label = nullptr;
-    const char* sublabel = nullptr;
-    bool showRemove = false;
+// Loads image files as small OpenGL textures (lazily, one per frame) so the
+// real pictures can be shown in the UI.
+class ThumbCache {
+public:
+    static ThumbCache& get();
+
+    // Call once per frame before drawing (resets the per-frame load budget).
+    void beginFrame();
+
+    // Draws the picture into [a, b]. Returns false while it is not ready yet
+    // (or if it failed to load), so the caller can draw a placeholder.
+    bool draw(ImDrawList* dl, const std::string& path, ImVec2 a, ImVec2 b, float rounding, bool cover);
+
+private:
+    struct Entry {
+        unsigned int tex = 0;
+        int w = 0;
+        int h = 0;
+        bool failed = false;
+    };
+    bool load(const std::string& path, Entry& out);
+
+    std::unordered_map<std::string, Entry> map_;
+    int budget_ = 1;
 };
 
+// Polaroid card: white sticker card, picture with ink border, pin on top,
+// name underneath, slightly tilted.
+struct TileOptions {
+    bool cover = true;                 // true: crop to fill, false: fit the whole picture
+    float angle = 0.0f;                // tilt in radians
+    ImU32 tint = IM_COL32(214, 232, 255, 255);   // placeholder / background colour
+    ImU32 pin = IM_COL32(255, 92, 92, 255);
+    const char* badge = nullptr;       // small white pill on the picture, e.g. "10 pictures"
+    const char* label = nullptr;
+    bool showRemove = false;           // round x button on the picture
+};
+
+// Returns 0 = nothing, 1 = card clicked, 2 = remove clicked.
+int imageTile(const char* id, ImVec2 size, const std::string& path, const TileOptions& opt);
+
+// Tilt and pin colour for the i-th card in a grid (alternating like the web version).
+float tileAngle(int index);
+ImU32 tilePin(int index);
+
+// Finds an image under Color_by_Number\ by its title (fallback when the
+// engine does not expose the file path).
+std::string findArtworkByTitle(const std::string& title);
+void invalidateArtworkIndex();
+
 namespace detail {
-    template <typename T, typename = void>
-    struct has_path : std::false_type {};
-    template <typename T>
-    struct has_path<T, decltype((void)std::declval<const T&>().path)> : std::true_type {};
+    struct Rank0 {};
+    struct Rank1 : Rank0 {};
+    struct Rank2 : Rank1 {};
+    struct Rank3 : Rank2 {};
+    struct Rank4 : Rank3 {};
 
-    template <typename T, typename = void>
-    struct has_filePath : std::false_type {};
-    template <typename T>
-    struct has_filePath<T, decltype((void)std::declval<const T&>().filePath)> : std::true_type {};
-
-    template <typename T, typename = void>
-    struct has_imagePath : std::false_type {};
-    template <typename T>
-    struct has_imagePath<T, decltype((void)std::declval<const T&>().imagePath)> : std::true_type {};
-
-    template <typename T, typename = void>
-    struct has_sourcePath : std::false_type {};
-    template <typename T>
-    struct has_sourcePath<T, decltype((void)std::declval<const T&>().sourcePath)> : std::true_type {};
-
-    template <class Asset>
-    inline typename std::enable_if<has_path<Asset>::value, std::string>::type
-    extractPath(const Asset& a) { return std::string(a.path); }
-
-    template <class Asset>
-    inline typename std::enable_if<!has_path<Asset>::value && has_filePath<Asset>::value, std::string>::type
-    extractPath(const Asset& a) { return std::string(a.filePath); }
-
-    template <class Asset>
-    inline typename std::enable_if<!has_path<Asset>::value && !has_filePath<Asset>::value && has_imagePath<Asset>::value, std::string>::type
-    extractPath(const Asset& a) { return std::string(a.imagePath); }
-
-    template <class Asset>
-    inline typename std::enable_if<!has_path<Asset>::value && !has_filePath<Asset>::value && !has_imagePath<Asset>::value && has_sourcePath<Asset>::value, std::string>::type
-    extractPath(const Asset& a) { return std::string(a.sourcePath); }
-
-    template <class Asset>
-    inline typename std::enable_if<!has_path<Asset>::value && !has_filePath<Asset>::value && !has_imagePath<Asset>::value && !has_sourcePath<Asset>::value, std::string>::type
-    extractPath(const Asset&) { return std::string(); }
+    // Picks whichever path member the engine's asset type happens to have.
+    template <class A>
+    auto pathOf(const A& a, Rank4) -> decltype(std::string(a.sourcePath)) { return std::string(a.sourcePath); }
+    template <class A>
+    auto pathOf(const A& a, Rank3) -> decltype(std::string(a.filePath)) { return std::string(a.filePath); }
+    template <class A>
+    auto pathOf(const A& a, Rank2) -> decltype(std::string(a.path)) { return std::string(a.path); }
+    template <class A>
+    auto pathOf(const A& a, Rank1) -> decltype(std::string(a.imagePath)) { return std::string(a.imagePath); }
+    template <class A>
+    std::string pathOf(const A&, Rank0) { return std::string(); }
 }
 
 template <class Asset>
-inline std::string artworkPath(const Asset& a) {
-    return detail::extractPath(a);
+std::string artworkPath(const Asset& a) {
+    std::string p = detail::pathOf(a, detail::Rank4{});
+    if (p.empty()) p = findArtworkByTitle(a.title);
+    return p;
 }
-
-inline void invalidateArtworkIndex() {}
-
-// Returns 1 when clicked, 2 when remove button clicked, 0 otherwise.
-int imageTile(const char* id, ImVec2 size, const std::string& imagePath, const TileOptions& opts = TileOptions());
 
 } // namespace ui

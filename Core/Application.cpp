@@ -1,9 +1,12 @@
 #include "Application.h"
 #include "../AnimationModule/GifEncoder.h"
 #include "../UI/AppTheme.h"
+#include "../UI/ThumbCache.h"
 #include <iostream>
 #include <cmath>
 #include <windows.h>
+#include <shellapi.h>
+#pragma comment(lib, "shell32.lib")
 #include <Imgui/imgui.h>
 #include <Imgui/backends/imgui_impl_glfw.h>
 #include <Imgui/backends/imgui_impl_opengl3.h>
@@ -152,7 +155,7 @@ void Application::goHome() {
     isDrawingFreehand_ = false;
     isDrawingShape_ = false;
     previewStroke_.clear();
-    appState_.navigate(ui::Screen::Home);
+    appState_.navigate(ui::Screen::Login);   // back to the play card
 }
 
 void Application::leaveFreeCanvas() {
@@ -219,6 +222,8 @@ void Application::openSavedWork(int workIdx) {
     const WorkItem& item = recentWorks_[workIdx];
     setStatusNotice("Saved file path: " + item.filePath, 4.0f);
     std::cout << "Work file: " << item.filePath << "\n";
+    // Open the saved picture in the default image viewer.
+    ShellExecuteA(nullptr, "open", item.filePath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 void Application::removeSavedWork(int workIdx) {
@@ -275,6 +280,8 @@ void Application::initImGui() {
     ImGuiIO& io = ImGui::GetIO();
     (void)io;
     ImGui::StyleColorsDark();
+    ui::theme::loadFonts();   // Fredoka/Nunito from .\fonts if present, else Segoe UI
+    ui::theme::apply();       // sticker theme for every screen
     ImGui_ImplGlfw_InitForOpenGL(window_, true);
     ImGui_ImplOpenGL3_Init("#version 330");
 }
@@ -946,23 +953,25 @@ void Application::updateInputAndTools(bool pointerOverUi) {
 }
 
 void Application::renderUi() {
-    // Pastel theme for Splash/Login/Home, dark theme for the drawing workspaces.
-    const bool pastel = !appState_.isWorkspace();
-    if (pastel != pastelThemeActive_) {
-        if (pastel) ui::theme::apply();
-        else ImGui::StyleColorsDark();
-        pastelThemeActive_ = pastel;
-    }
-
     ImGui_ImplOpenGL3_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
 
     appState_.tick(ImGui::GetIO().DeltaTime);
+    ui::ThumbCache::get().beginFrame();
 
     if (appState_.isWorkspace()) {
-        mainWindow_.renderTopBar(windowWidth_, isArabic_, currentScreen_, statusMessage_, statusTimer_,
-                                 &Application::cbGoHome, &Application::cbSavePng, this);
+        ui::TopBarContext topBar{
+            currentScreen_ == AppScreen::FreeCanvas,   // undo/redo only on the free canvas
+            statusMessage_,
+            statusTimer_,
+            &Application::cbGoHome,
+            &Application::cbSavePng,
+            &Application::cbUndo,
+            &Application::cbRedo,
+            this
+        };
+        workspaceUi_.renderTopBar(windowWidth_, topBar);
     }
 
     if (!appState_.isWorkspace()) {
@@ -973,6 +982,8 @@ void Application::renderUi() {
             break;
         case ui::Screen::Login: {
             ui::LoginContext loginCtx;
+            loginCtx.onPlay = &Application::cbPlay;
+            loginCtx.userData = this;
             loginScreen_.render(appState_, windowWidth_, windowHeight_, loginCtx);
             break;
         }
@@ -1070,13 +1081,9 @@ void Application::renderUi() {
             this
         };
 
-        mainWindow_.renderCanvasSidebar(windowWidth_, isArabic_, toolCtx, colorCtx, layerCtx);
-        if (animationPanel_.render(animationEngine_, layerEngine_)) {
-            clearFrameInteractionState();
-        }
-        if (animationPanel_.consumeGifExportRequest()) {
-            performSaveGif();
-        }
+        // Left icon toolbar + right icon-tabbed sidebar (the Animation tab hosts the timeline).
+        workspaceUi_.render(windowWidth_, windowHeight_, toolCtx, colorCtx, layerCtx,
+                            &Application::cbRenderAnimationTab, this);
     }
 
     if (animationEngine_.isPlaying()) {
@@ -1222,6 +1229,33 @@ void Application::cbColorTogether(void* userData) {
 void Application::cbOpenDrawing(int globalAssetIdx, void* userData) {
     Application* self = static_cast<Application*>(userData);
     if (self) self->openColorByNumber(globalAssetIdx);
+}
+
+void Application::cbPlay(int mode, void* userData) {
+    Application* self = static_cast<Application*>(userData);
+    if (!self) return;
+    if (mode == 2) self->openFreeCanvas();                         // Draw together
+    else self->appState_.navigate(ui::Screen::ColorTogether);      // the coloring modes
+}
+
+void Application::cbRenderAnimationTab(float x, float y, float w, float h, void* userData) {
+    Application* self = static_cast<Application*>(userData);
+    if (self) self->renderAnimationTab(x, y, w, h);
+}
+
+// Draws the existing "Animation Timeline" window inside the right sidebar's Animation tab.
+void Application::renderAnimationTab(float x, float y, float w, float h) {
+    ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(w, h), ImGuiCond_Always);
+    if (animationPanel_.render(animationEngine_, layerEngine_)) {
+        clearFrameInteractionState();
+    }
+    if (animationPanel_.consumeGifExportRequest()) {
+        performSaveGif();
+    }
+    // In case the panel positions itself, pin it to the sidebar by name as well.
+    ImGui::SetWindowPos("Animation Timeline", ImVec2(x, y), ImGuiCond_Always);
+    ImGui::SetWindowSize("Animation Timeline", ImVec2(w, h), ImGuiCond_Always);
 }
 
 void Application::cbDrawTogether(void* userData) {
